@@ -1,3 +1,176 @@
-from django.test import TestCase
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from unittest import TestCase as UnitTest
+from unittest.mock import patch
 
-# Create your tests here.
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from providers.contracts import Availability, SearchCriteria
+from providers.heigit import RoutingUnavailable, geocode
+from providers.imports import import_listings
+from trips.models import BudgetMode, Transport, Trip, TripMember, TripRole
+
+from .engine import select_plans
+from .models import AccommodationPlan, SearchRun, SourceListing
+
+DEMO = Path(__file__).resolve().parents[1] / "providers" / "fixtures" / "housing_demo.csv"
+
+
+class EngineTests(UnitTest):
+    def setUp(self):
+        self.first, self.second = import_listings(DEMO, demo=True).records
+        self.criteria = SearchCriteria("Минск", date(2027, 1, 2), date(2027, 1, 4), 5)
+
+    def test_selects_two_plus_three_and_exact_price_for_two_nights(self):
+        priced = replace(self.second, fees=Decimal("10.03"))
+        result = select_plans([self.first, priced], self.criteria, budget=Decimal("382"), radius_m=300)
+        plan, = result.plans
+        self.assertEqual(plan.assigned, (2, 3))
+        self.assertEqual(plan.total, Decimal("381.03"))
+        self.assertLess(plan.diameter_m, 300)
+        self.assertFalse(plan.estimated_price)
+        self.assertFalse(plan.verified_availability)
+        self.assertFalse(result.limited)
+
+    def test_excludes_distant_expensive_unavailable_and_duplicate_listings(self):
+        unavailable = replace(
+            self.second, availability=Availability.UNAVAILABLE,
+            availability_from=date(2027, 1, 3), availability_to=date(2027, 1, 4),
+            availability_checked_at=timezone.now(),
+        )
+        for invalid in (
+            replace(self.second, latitude=Decimal("54")),
+            replace(self.second, price=Decimal("300")),
+            replace(self.second, source_url=self.first.source_url),
+            replace(self.second, capacity=None),
+            replace(self.second, latitude=None, longitude=None),
+            unavailable,
+        ):
+            with self.subTest(item=invalid):
+                result = select_plans([self.first, invalid], self.criteria, budget=Decimal("400"), radius_m=300)
+                self.assertEqual(result.plans, ())
+
+    def test_every_pair_must_fit_radius(self):
+        center = replace(self.first, capacity=2, latitude=Decimal("53.9"), longitude=Decimal("27.56"))
+        east = replace(self.second, capacity=2, latitude=center.latitude, longitude=Decimal("27.562"))
+        west = replace(
+            east, source_url="https://example.com/3", external_id="3", longitude=Decimal("27.558"),
+        )
+        result = select_plans([center, east, west], self.criteria, budget=Decimal("700"), radius_m=200)
+        self.assertEqual(result.plans, ())
+
+    def test_time_and_candidate_limits_are_visible(self):
+        small = select_plans(
+            [self.first, self.second], self.criteria, budget=Decimal("400"), radius_m=300, max_candidates=1,
+        )
+        self.assertTrue(small.limited)
+        with patch("accommodations.engine.monotonic", side_effect=[0, 2]):
+            timeout = select_plans([self.first], self.criteria, budget=Decimal("400"), radius_m=300)
+        self.assertTrue(timeout.timed_out)
+        self.assertEqual(timeout.plans, ())
+
+    def test_ranking_produces_distinct_economy_and_comfort(self):
+        single = replace(
+            self.first, source_url="https://example.com/whole-house", external_id="whole-house",
+            capacity=6, price=Decimal("235"), latitude=None, longitude=None,
+        )
+        result = select_plans(
+            [single, self.second, self.first], self.criteria, budget=Decimal("600"), radius_m=300,
+        )
+        ranked = dict(result.recommendations)
+        self.assertEqual(ranked["economy"].assigned, (2, 3))
+        self.assertEqual(ranked["comfort"].assigned, (5,))
+
+
+class GeocodingTests(UnitTest):
+    @override_settings(HEIGIT_API_KEY="")
+    def test_missing_key_fails_before_network(self):
+        with patch("providers.heigit.build_opener") as opener:
+            with self.assertRaises(RoutingUnavailable):
+                geocode("Минск")
+        opener.assert_not_called()
+
+    @override_settings(HEIGIT_API_KEY="test-value")
+    def test_geocoding_caches_validated_coordinates(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        document = {"features": [{
+            "geometry": {"type": "Point", "coordinates": [27.562, 53.902]},
+            "properties": {"country_a": "BLR", "label": "Минск"},
+        }]}
+        with patch("providers.heigit._request_data", return_value=document) as fetch:
+            self.assertEqual(geocode("  Минск ")["latitude"], 53.902)
+            self.assertEqual(geocode("минск")["longitude"], 27.562)
+        fetch.assert_called_once_with(
+            "/pelias/v1/search", query={"text": "Минск", "boundary.country": "BY", "size": 1},
+        )
+
+
+@override_settings(SECURE_SSL_REDIRECT=False)
+class HousingFlowTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        users = get_user_model().objects
+        cls.organizer = users.create_user(username="organizer")
+        cls.member = users.create_user(username="member")
+        cls.outside = users.create_user(username="outside")
+        cls.trip = Trip.objects.create(
+            title="Поездка", origin="Брест", destination="Минск",
+            start_date=date(2027, 1, 2), end_date=date(2027, 1, 4), planned_guests=5,
+            budget_mode=BudgetMode.TOTAL, budget=Decimal("600"), housing_budget=Decimal("400"),
+            transport=Transport.TRAIN, max_distance_m=300,
+        )
+        TripMember.objects.create(trip=cls.trip, user=cls.organizer, role=TripRole.ORGANIZER)
+        TripMember.objects.create(trip=cls.trip, user=cls.member)
+
+    def url(self, action, *args):
+        return reverse(f"accommodations:{action}", args=[self.trip.pk, *args])
+
+    def upload_demo(self):
+        upload = SimpleUploadedFile("housing_demo.csv", DEMO.read_bytes(), content_type="text/csv")
+        return self.client.post(self.url("import"), {"file": upload})
+
+    def test_import_compute_and_preserve_snapshot(self):
+        self.client.force_login(self.organizer)
+        self.assertRedirects(self.upload_demo(), self.url("housing"))
+        self.assertRedirects(self.upload_demo(), self.url("housing"))
+        self.assertEqual(SourceListing.objects.count(), 2)
+
+        self.client.post(self.url("search"))
+        self.assertEqual(SearchRun.objects.get().plans, [])
+        response = self.client.post(self.url("search"), {"demo": "on"})
+        run = SearchRun.objects.get(demo=True)
+        self.assertRedirects(response, self.url("results", run.pk))
+        self.assertContains(self.client.get(self.url("results", run.pk)), "Демонстрационные данные")
+        self.assertRedirects(self.client.post(self.url("save", run.pk, 0)), self.url("housing"))
+
+        SourceListing.objects.filter(price=Decimal("105")).update(price=Decimal("500"))
+        plan = AccommodationPlan.objects.get()
+        self.assertEqual(plan.total, Decimal("371.00"))
+        self.assertEqual(sum(plan.items.values_list("guests", flat=True)), 5)
+        self.assertIn("105.00", {item.snapshot["price"] for item in plan.items.all()})
+
+        self.client.force_login(self.member)
+        self.assertContains(self.client.get(self.url("housing")), "Сохранённый план")
+        self.assertEqual(self.client.post(self.url("save", run.pk, 0)).status_code, 404)
+        self.assertEqual(self.client.post(self.url("search"), {"demo": "on"}).status_code, 404)
+        self.assertEqual(self.upload_demo().status_code, 404)
+        self.client.force_login(self.outside)
+        self.assertEqual(self.client.get(self.url("results", run.pk)).status_code, 404)
+        self.assertEqual(self.client.get(self.url("housing")).status_code, 404)
+
+    def test_changed_criteria_cannot_save_historical_plan(self):
+        self.client.force_login(self.organizer)
+        self.upload_demo()
+        self.client.post(self.url("search"), {"demo": "on"})
+        run = SearchRun.objects.get()
+        Trip.objects.filter(pk=self.trip.pk).update(planned_guests=6)
+        self.assertEqual(self.client.post(self.url("save", run.pk, 0)).status_code, 404)
+        self.assertFalse(AccommodationPlan.objects.exists())

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Результаты подбора — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Результаты подбора</h1>
+    <p><a href="{% url 'accommodations:housing' trip.pk %}">К предложениям</a></p>
+    {% if run.demo %}<p>Демонстрационные данные</p>{% endif %}
+    {% if stale %}<p>Параметры поездки изменились. Выполните новый подбор.</p>{% endif %}
+    {% if run.timed_out %}
+        <p>Подбор превысил лимит времени. Уточните город, виды жилья или бюджет.</p>
+    {% elif run.limited %}
+        <p>Проверена ограниченная выборка предложений.</p>
+    {% endif %}
+    {% for index, plan, labels in plans %}
+        <section>
+            <h2>{% if labels %}{{ labels|join:" · " }}{% else %}Вариант {{ forloop.counter }}{% endif %}</h2>
+            <p>{{ plan.total }} BYN{% if plan.estimated_price %}, предварительная стоимость{% endif %}
+                {% if plan.items|length > 1 %}· до {{ plan.diameter_m }} м по прямой{% endif %}</p>
+            {% if not plan.verified_availability %}<p>Доступность требует проверки у источника.</p>{% endif %}
+            <ul>
+                {% for item in plan.items %}
+                    <li><a href="{{ item.source_url }}" rel="noreferrer">{{ item.title }}</a>
+                        · {{ item.guests }} из {{ item.capacity }} чел. · {{ item.cost }} BYN</li>
+                {% endfor %}
+            </ul>
+            {% if can_save %}
+                <form method="post" action="{% url 'accommodations:save' trip.pk run.pk index %}">
+                    {% csrf_token %}
+                    <button type="submit">Сохранить этот план</button>
+                </form>
+            {% endif %}
+        </section>
+    {% empty %}
+        {% if not run.timed_out %}<p>Подходящих комбинаций в проверенной выборке нет.</p>{% endif %}
+    {% endfor %}
+</section>
+{% endblock %}

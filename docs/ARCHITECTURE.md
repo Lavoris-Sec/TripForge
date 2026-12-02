@@ -16,6 +16,13 @@ flowchart LR
     Trips --> Access["Проверки членства и операции trips.services"]
     Access --> ORM
     Trips --> Templates
+    Urls --> Housing["Представления accommodations"]
+    Housing --> Access
+    Housing --> Import
+    Housing --> Engine["TripForge Engine"]
+    Engine --> Contract
+    Housing --> ORM
+    Housing --> Geo["Кеш и геокодирование HeiGIT"]
     Form --> ORM
     Admin --> ORM["Django ORM"]
     ORM --> SQLite[("SQLite")]
@@ -29,7 +36,7 @@ flowchart LR
 | --- | --- |
 | `accounts` | Пользователь, регистрация, сеанс и профиль |
 | `trips` | Поездки, членство, приглашения и предпочтения |
-| `accommodations` | Каркас для предложений и комбинаций размещения |
+| `accommodations` | Импорт, предложения, геокодирование и подбор комбинаций жилья |
 | `core` | Главная страница и общие элементы |
 | `providers` | Контракт и нормализация предложений, кеш и терминальный Search Lab |
 

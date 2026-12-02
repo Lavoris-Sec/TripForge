@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Жильё — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Жильё</h1>
+    <p><a href="{% url 'trips:detail' trip.pk %}">{{ trip.title }}</a></p>
+    {% if plan %}
+        <h2>Сохранённый план</h2>
+        {% if plan.demo %}<p>Демонстрационные данные</p>{% endif %}
+        {% if stale_plan %}<p>Параметры поездки изменились. Выполните новый подбор.</p>{% endif %}
+        <p>{{ plan.total }} BYN{% if plan.estimated_price %}, предварительная стоимость{% endif %}</p>
+        {% if not plan.verified_availability %}<p>Доступность требует проверки у источника.</p>{% endif %}
+        <ul>
+            {% for item in plan.items.all %}
+                <li><a href="{{ item.snapshot.source_url }}" rel="noreferrer">{{ item.snapshot.title }}</a>
+                    · {{ item.guests }} чел. · {{ item.cost }} BYN</li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+    {% if organizer %}
+        <h2>Подбор жилья</h2>
+        <p><a href="{% url 'accommodations:import' trip.pk %}">Импортировать CSV или JSON</a></p>
+        <form method="post" action="{% url 'accommodations:search' trip.pk %}">
+            {% csrf_token %}
+            {{ search_form.as_p }}
+            <button type="submit">Подобрать варианты</button>
+        </form>
+    {% endif %}
+    {% if last_run %}
+        <p><a href="{% url 'accommodations:results' trip.pk last_run.pk %}">Последний результат подбора</a></p>
+    {% endif %}
+    <h2>Предложения</h2>
+    <ul>
+        {% for offer in offers %}
+            <li>
+                <a href="{{ offer.source_url }}" rel="noreferrer">{{ offer.title }}</a>
+                · {{ offer.city }} · {% if offer.price_from %}от {% endif %}{{ offer.price }} BYN
+                {% if offer.price_unit == "night" %}за ночь{% else %}за проживание{% endif %}
+                {% if offer.capacity %}· до {{ offer.capacity }} чел.{% endif %}
+                {% if offer.provenance == "demo" %}· демо{% endif %}
+                {% if organizer %}· <a href="{% url 'accommodations:coordinates' trip.pk offer.pk %}">Координаты</a>{% endif %}
+            </li>
+        {% empty %}
+            <li>В поездке пока нет предложений.</li>
+        {% endfor %}
+    </ul>
+    {% if offers.has_previous %}<a href="?page={{ offers.previous_page_number }}">Назад</a>{% endif %}
+    {% if offers.has_next %}<a href="?page={{ offers.next_page_number }}">Далее</a>{% endif %}
+    <h2>Ручной поиск</h2>
+    <p>{{ query }}</p>
+    <p><a href="{{ google_url }}" rel="noreferrer">Google Search</a>
+        · <a href="https://www.google.com/ai" rel="noreferrer">Google AI Mode</a></p>
+</section>
+{% endblock %}

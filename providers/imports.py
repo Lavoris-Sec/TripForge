@@ -113,11 +113,15 @@ def _record(row: dict, provenance: Provenance, imported_at: datetime) -> Listing
 
 def import_listings(path: Path, *, demo: bool = False) -> SearchResult:
     """Return valid records alongside diagnostics without including raw input in errors."""
-    suffix = path.suffix.casefold()
-    if suffix not in {".csv", ".json"}:
-        raise ValueError("Поддерживаются только файлы CSV и JSON.")
     with path.open("rb") as file:
         data = file.read(MAX_BYTES + 1)
+    return parse_listings(data, path.suffix, demo=demo)
+
+
+def parse_listings(data: bytes, suffix: str, *, demo: bool = False) -> SearchResult:
+    suffix = suffix.casefold()
+    if suffix not in {".csv", ".json"}:
+        raise ValueError("Поддерживаются только файлы CSV и JSON.")
     if len(data) > MAX_BYTES:
         raise ValueError("Размер файла превышает 1 МиБ.")
     try:

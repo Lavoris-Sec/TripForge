@@ -32,6 +32,14 @@ ALLOWED_HOSTS = [
 SECURE_SSL_REDIRECT = not DEBUG
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
+HEIGIT_API_KEY = os.environ.get('HEIGIT_API_KEY', '').strip()
+
+try:
+    TRIPFORGE_MAX_LODGINGS = int(os.environ.get('TRIPFORGE_MAX_LODGINGS') or '3')
+except ValueError as error:
+    raise ImproperlyConfigured('TRIPFORGE_MAX_LODGINGS must be an integer from 1 to 6.') from error
+if not 1 <= TRIPFORGE_MAX_LODGINGS <= 6:
+    raise ImproperlyConfigured('TRIPFORGE_MAX_LODGINGS must be an integer from 1 to 6.')
 
 
 # Application definition

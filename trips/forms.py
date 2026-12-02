@@ -43,6 +43,12 @@ class TripForm(forms.ModelForm):
                 self.add_error("housing_budget", "Бюджет жилья превышает общий бюджет группы.")
         return data
 
+    def clean_destination(self):
+        destination = " ".join(self.cleaned_data["destination"].split())
+        if any(character in destination for character in "<>"):
+            raise forms.ValidationError("Укажите название города без угловых скобок.")
+        return destination
+
 
 class PreferenceForm(forms.ModelForm):
     housing_types = forms.MultipleChoiceField(

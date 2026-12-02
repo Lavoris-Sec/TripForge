@@ -1,0 +1,159 @@
+"""Bounded accommodation search. This module has no Django or network dependencies."""
+
+from dataclasses import dataclass
+from decimal import Decimal
+from functools import lru_cache
+from math import asin, cos, radians, sin, sqrt
+from time import monotonic
+
+from providers.contracts import Availability, Listing, PriceUnit, SearchCriteria
+from providers.search import mark_duplicates
+
+
+@dataclass(frozen=True, slots=True)
+class Plan:
+    listings: tuple[Listing, ...]
+    assigned: tuple[int, ...]
+    costs: tuple[Decimal, ...]
+    total: Decimal
+    diameter_m: float
+    verified_availability: bool
+    estimated_price: bool
+    preference_hits: int
+
+
+@dataclass(frozen=True, slots=True)
+class Selection:
+    plans: tuple[Plan, ...] = ()
+    recommendations: tuple[tuple[str, Plan], ...] = ()
+    limited: bool = False
+    timed_out: bool = False
+
+
+def haversine_m(first: tuple[float, float], second: tuple[float, float]) -> float:
+    lat1, lon1 = map(radians, first)
+    lat2, lon2 = map(radians, second)
+    term = sin((lat2 - lat1) / 2) ** 2 + cos(lat1) * cos(lat2) * sin((lon2 - lon1) / 2) ** 2
+    return 2 * 6_371_008.8 * asin(sqrt(min(1.0, term)))
+
+
+def _availability(listing: Listing, criteria: SearchCriteria) -> Availability:
+    start, end = listing.availability_from, listing.availability_to
+    if start is None or end is None or start >= end or listing.availability_checked_at is None:
+        return Availability.UNKNOWN
+    if listing.availability == Availability.UNAVAILABLE and start < criteria.check_out and end > criteria.check_in:
+        return Availability.UNAVAILABLE
+    if listing.availability == Availability.AVAILABLE and start <= criteria.check_in and end >= criteria.check_out:
+        return Availability.AVAILABLE
+    return Availability.UNKNOWN
+
+
+def select_plans(
+    listings: list[Listing], criteria: SearchCriteria, *, budget: Decimal,
+    radius_m: int, housing_types: tuple[str, ...] = (), preferences: tuple[str, ...] = (),
+    max_objects: int = 3, max_candidates: int = 40, time_limit: float = 1.0,
+) -> Selection:
+    """Keep up to 30 low-cost plans plus the separately ranked recommendations."""
+    if not 1 <= max_objects <= 6 or not 1 <= max_candidates <= 200 or time_limit <= 0:
+        raise ValueError("Некорректные лимиты подбора жилья.")
+    deadline = monotonic() + time_limit
+    nights = (criteria.check_out - criteria.check_in).days
+    candidates = []
+    for listing, duplicate in mark_duplicates(listings):
+        if monotonic() >= deadline:
+            return Selection(limited=True, timed_out=True)
+        if (
+            duplicate or listing.city.casefold() != criteria.city.casefold()
+            or listing.currency != "BYN" or not listing.capacity
+            or (housing_types and listing.type not in housing_types)
+        ):
+            continue
+        availability = _availability(listing, criteria)
+        base = listing.price * (nights if listing.price_unit == PriceUnit.NIGHT else 1)
+        cost = base + (listing.fees or Decimal(0))
+        if availability != Availability.UNAVAILABLE and cost <= budget:
+            candidates.append((cost, listing, availability))
+    candidates.sort(key=lambda item: (item[0], item[1].source, item[1].source_url))
+    limited = len(candidates) > max_candidates
+    candidates = candidates[:max_candidates]
+
+    @lru_cache(maxsize=None)
+    def distance(first, second):
+        a, b = candidates[first][1], candidates[second][1]
+        if None in (a.latitude, a.longitude, b.latitude, b.longitude):
+            return float("inf")
+        return haversine_m((float(a.latitude), float(a.longitude)), (float(b.latitude), float(b.longitude)))
+
+    @lru_cache(maxsize=None)
+    def remaining_capacity(start, slots):
+        capacities = sorted((item[1].capacity for item in candidates[start:]), reverse=True)
+        return sum(capacities[:slots])
+
+    plans = []
+
+    def visit(indices, start, capacity, total, diameter):
+        if monotonic() >= deadline:
+            raise TimeoutError
+        if capacity >= criteria.guests:
+            selected = [candidates[i] for i in indices]
+            records = tuple(item[1] for item in selected)
+            # Every unit must contribute an essential seat; supersets add no required capacity.
+            if capacity - min(listing.capacity for listing in records) >= criteria.guests:
+                return
+            left = criteria.guests
+            assigned = []
+            for listing in records:
+                guests = min(left, listing.capacity)
+                assigned.append(guests)
+                left -= guests
+            plans.append(Plan(
+                records, tuple(assigned), tuple(item[0] for item in selected), total, diameter,
+                all(item[2] == Availability.AVAILABLE for item in selected),
+                any(listing.price_from or listing.fees is None for listing in records),
+                sum(preferences.count(listing.type) for listing in records),
+            ))
+            return
+
+        slots = max_objects - len(indices)
+        if slots == 0 or capacity + remaining_capacity(start, slots) < criteria.guests:
+            return
+        for i in range(start, len(candidates)):
+            cost, listing, _ = candidates[i]
+            new_total = total + cost
+            if new_total > budget:
+                break
+            new_diameter = max((distance(j, i) for j in indices), default=0.0)
+            if new_diameter <= radius_m:
+                visit(
+                    (*indices, i), i + 1, capacity + listing.capacity, new_total,
+                    max(diameter, new_diameter),
+                )
+
+    try:
+        visit((), 0, 0, Decimal(0), 0.0)
+    except TimeoutError:
+        # Returning an incomplete prefix would make recommendations depend on machine speed.
+        return Selection(limited=True, timed_out=True)
+    if not plans:
+        return Selection(limited=limited)
+
+    def economy(plan):
+        return plan.total, len(plan.listings), plan.diameter_m, -plan.preference_hits
+
+    def balanced(plan):
+        score = (
+            float(plan.total / (budget or Decimal(1))) * 0.55
+            + plan.diameter_m / max(radius_m, 1) * 0.25
+            + len(plan.listings) / max_objects * 0.20
+        )
+        return score, -plan.preference_hits, economy(plan)
+
+    def comfort(plan):
+        return len(plan.listings), -plan.preference_hits, plan.diameter_m, plan.total
+
+    plans.sort(key=economy)
+    recommendations = (
+        ("economy", plans[0]), ("balanced", min(plans, key=balanced)),
+        ("comfort", min(plans, key=comfort)),
+    )
+    return Selection(tuple(plans[:30]), recommendations, limited)

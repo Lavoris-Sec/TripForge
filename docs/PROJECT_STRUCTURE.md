@@ -8,7 +8,7 @@
 | `config/asgi.py`, `config/wsgi.py` | Точки входа для соответствующих серверов приложений |
 | `accounts/`, `accommodations/`, `core/`, `trips/` | Каркасы приложений Django |
 | `apps.py` в приложениях | Класс конфигурации приложения |
-| `models.py`, `views.py`, `admin.py`, `tests.py` в приложениях | Модели, представления, регистрация моделей в админке и тесты. В `accommodations` это заготовки. |
+| `models.py`, `views.py`, `admin.py`, `tests.py` в приложениях | Модели, представления, регистрация моделей в админке и тесты |
 | `migrations/__init__.py` в приложениях | Объявляет пакет для будущих миграций |
 | `accounts/migrations/0001_initial.py` | Первая миграция пользовательской модели |
 | `accounts/forms.py`, `accounts/urls.py` | Форма регистрации и маршруты аккаунта |
@@ -25,6 +25,11 @@
 | `providers/contracts.py`, `providers/search.py` | Модели обмена между адаптерами, поиск, кеш и резервный запрос |
 | `providers/imports.py`, `providers/__main__.py` | Проверка ручного импорта и вход в Search Lab через `python -m providers` |
 | `providers/fixtures/housing_demo.csv`, `providers/tests.py` | Демонстрационные предложения и тесты Search Lab |
+| `providers/heigit.py` | HTTPS-клиент для геокодирования с ограничениями ответа и кешем |
+| `accommodations/engine.py` | Чистый алгоритм расчёта и сравнения комбинаций |
+| `accommodations/forms.py`, `accommodations/urls.py`, `accommodations/services.py` | Формы загрузки и координат, маршруты, запись предложений и снимков подбора |
+| `accommodations/migrations/0001_initial.py` | Первая схема хранения предложений, запусков и плана |
+| `accommodations/templates/accommodations/` | Список жилья, импорт, результаты и подтверждение координат |
 | `.env.example` | Список переменных конфигурации с пустыми значениями |
 | `.gitignore` | Исключения Git для локального окружения, секретов и файлов сборки |
 | `venv/`, `.idea/` | Локальные файлы интерпретатора и PyCharm |

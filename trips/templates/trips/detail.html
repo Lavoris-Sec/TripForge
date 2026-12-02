@@ -12,7 +12,10 @@
         <dt>Предел расстояния между объектами</dt><dd>{{ trip.max_distance_m }} м</dd>
         {% if trip.interests %}<dt>Интересы группы</dt><dd>{{ trip.interests }}</dd>{% endif %}
     </dl>
-    <p><a href="{% url 'trips:preference' trip.pk %}">Мои предпочтения</a></p>
+    <p class="nav-links">
+        <a href="{% url 'accommodations:housing' trip.pk %}">Жильё</a>
+        <a href="{% url 'trips:preference' trip.pk %}">Мои предпочтения</a>
+    </p>
     {% if organizer %}
         <p class="nav-links">
             <a href="{% url 'trips:edit' trip.pk %}">Редактировать</a>

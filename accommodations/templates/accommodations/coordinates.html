@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Координаты — {{ listing.title }}{% endblock %}
+{% block content %}
+<section class="panel form-panel">
+    <h1>Координаты</h1>
+    <p><a href="{% url 'accommodations:housing' trip.pk %}">К предложениям</a></p>
+    <p>{{ listing.title }} · {{ listing.city }}{% if listing.address %}, {{ listing.address }}{% endif %}</p>
+    {% if suggestion %}
+        <p>Найденный адрес — {{ suggestion }}. Сверьте его с первоисточником перед сохранением.</p>
+        <p>Геокодирование © HeiGIT</p>
+    {% endif %}
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button type="submit">Сохранить координаты</button>
+    </form>
+    {% if listing.address and listing.provenance != "demo" %}
+        <p>Определение координат передаёт город и адрес сервису HeiGIT.</p>
+        <form method="post">
+            {% csrf_token %}
+            <button type="submit" name="action" value="geocode">Определить по адресу</button>
+        </form>
+    {% endif %}
+</section>
+{% endblock %}
