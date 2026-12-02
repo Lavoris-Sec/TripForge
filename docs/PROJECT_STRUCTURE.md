@@ -47,10 +47,16 @@
 | `telegram_bot/views.py`, `telegram_bot/urls.py`, `telegram_bot/templates/` | Страница привязки и POST-операции профиля |
 | `telegram_bot/management/commands/run_tripforge_bot.py`, `telegram_bot/tests.py` | Запуск отдельного процесса и тесты |
 | `Dockerfile`, `compose.yaml`, `.dockerignore` | Образ приложения, локальный запуск с PostgreSQL и исключения из контекста сборки |
-| `.github/workflows/test.yml` | CI для Windows и Linux с тестами SQLite, PostgreSQL и проверкой образа |
+| `.github/workflows/test.yml` | CI для Windows и Linux с SQLite и системным PostgreSQL |
 | `.env.example` | Список переменных конфигурации с пустыми значениями |
 | `.gitignore` | Исключения Git для локального окружения, секретов и файлов сборки |
 | `venv/`, `.idea/` | Локальные файлы интерпретатора и PyCharm |
 | `docs/` | Документация для установки, изучения и защиты |
 | `README.md`, `AGENTS.md`, `CODEX_START.md` | Обзор, правила работы и стартовое задание |
 | `PROJECT_SPEC.md`, `DECISIONS.md`, `ROADMAP.md`, `PROGRESS.md` | Требования, решения, порядок реализации и журнал проверок |
+
+## Иллюстрация на главной
+
+`core/static/core/braslav-lakes.jpg` создан через встроенный ImageGen и сохранён как JPEG для сайта. Сцена иллюстрирует ландшафт региона. Текст запроса к генератору приведён для воспроизводимости.
+
+> Photorealistic horizontal editorial travel photograph for the TripForge landing page. High viewpoint above a quiet lake in Belarus's Braslav region, dark pine trees on the near shore, winding blue water between low forested islands, soft golden early-evening light and realistic detail. A wide cinematic landscape with the central landscape readable in a 3:2 crop. No landmarks requiring exact identification, no people, no text, no logos, no watermark.

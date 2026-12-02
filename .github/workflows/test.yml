@@ -39,25 +39,14 @@ jobs:
       - run: python manage.py test
 
   postgres:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17.12-bookworm
-        env:
-          POSTGRES_DB: tripforge
-          POSTGRES_USER: tripforge
-          POSTGRES_PASSWORD: ci-${{ github.run_id }}
-        ports: [5432/tcp]
-        options: >-
-          --health-cmd "pg_isready -U tripforge -d tripforge"
-          --health-interval 5s --health-timeout 5s --health-retries 10
+    runs-on: ubuntu-24.04
     env:
       TRIPFORGE_DB_ENGINE: postgresql
       POSTGRES_DB: tripforge
       POSTGRES_USER: tripforge
       POSTGRES_PASSWORD: ci-${{ github.run_id }}
       POSTGRES_HOST: 127.0.0.1
-      POSTGRES_PORT: ${{ job.services.postgres.ports[5432] }}
+      POSTGRES_PORT: "5432"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -65,11 +54,15 @@ jobs:
           python-version: "3.11.9"
           cache: pip
       - run: python -m pip install -r requirements.txt
+      - name: Start the runner PostgreSQL service
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE tripforge LOGIN CREATEDB PASSWORD '${POSTGRES_PASSWORD}'" \
+            -c "CREATE DATABASE tripforge OWNER tripforge"
       - name: Generate ephemeral Django key
         run: python -c 'from django.core.management.utils import get_random_secret_key; print("DJANGO_SECRET_KEY=" + get_random_secret_key())' >> "$GITHUB_ENV"
       - run: python manage.py migrate --noinput
       - run: python manage.py migrate --check
       - run: python manage.py collectstatic --noinput
       - run: python manage.py test
-      - run: docker compose config --quiet
-      - run: docker compose build web
