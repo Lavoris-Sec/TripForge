@@ -35,7 +35,7 @@ erDiagram
 
 | Модель | Поля и связи |
 | --- | --- |
-| `Trip` | `title`, `origin`, `destination`, `start_date`, `end_date` описывают поездку. `planned_guests` — размер группы для расчётов. `budget_mode`, `budget` и `housing_budget` задают лимиты в BYN. `transport`, `housing_types`, `max_distance_m`, `interests` задают критерии поиска и планирования. |
+| `Trip` | `title`, `origin`, `destination`, `start_date`, `end_date` описывают поездку. `planned_guests` — размер группы для расчётов. `budget_mode`, `budget` и `housing_budget` задают лимиты в BYN. `transport`, `housing_types`, `max_distance_m`, `interests` задают критерии поиска и планирования. `is_demo` отмечает синтетическую поездку. |
 | `TripMember` | FK `trip` и `user`, роль `role`, состояние `status`. Уникальна пара поездка и пользователь. Для поездки допускается один организатор. |
 | `Invitation` | UUID `id`, FK `trip`, уникальный `token_hash` и временные метки `expires_at`, `used_at`, `revoked_at`. |
 | `Preference` | Связь 1:1 с `membership`, выбранные виды жилья `housing_types`, интересы `interests`, необязательный `personal_budget` в BYN. |

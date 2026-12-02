@@ -9,7 +9,7 @@
             <a href="{% url 'itineraries:place_create' trip.pk %}">Добавить место</a>
             <a href="{% url 'itineraries:deal_import' trip.pk %}">Импортировать акцию Slivki</a>
         </p>
-        <form method="post" action="{% url 'itineraries:load_sights' trip.pk %}">
+        <form method="post" data-pending action="{% url 'itineraries:load_sights' trip.pk %}">
             {% csrf_token %}
             <button type="submit">Найти достопримечательности OpenStreetMap</button>
         </form>

@@ -20,7 +20,7 @@
     {% if organizer %}
         <h2>Подбор жилья</h2>
         <p><a href="{% url 'accommodations:import' trip.pk %}">Импортировать CSV или JSON</a></p>
-        <form method="post" action="{% url 'accommodations:search' trip.pk %}">
+        <form method="post" data-pending action="{% url 'accommodations:search' trip.pk %}">
             {% csrf_token %}
             {{ search_form.as_p }}
             <button type="submit">Подобрать варианты</button>

@@ -1,13 +1,36 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}TripForge — групповые поездки по Беларуси{% endblock %}
 {% block content %}
-<section class="panel">
-    <h1>Планируйте поездки по Беларуси вместе</h1>
-    {% if user.is_authenticated %}
-        <a class="button" href="{% url 'trips:list' %}">Мои поездки</a>
-    {% else %}
-        <a class="button" href="{% url 'accounts:register' %}">Создать аккаунт</a>
-    {% endif %}
+<section class="hero">
+    <div class="hero-copy">
+        <h1>По Беларуси вместе</h1>
+        <p>Подберите жильё для всей группы, соберите маршрут и договоритесь о расходах.</p>
+        <div class="actions">
+            {% if user.is_authenticated %}
+                <a class="button" href="{% url 'trips:create' %}">Создать поездку</a>
+                <a class="secondary-link" href="{% url 'trips:list' %}">Мои поездки</a>
+            {% else %}
+                <a class="button" href="{% url 'accounts:register' %}">Создать аккаунт</a>
+                <a class="secondary-link" href="{% url 'accounts:login' %}">Войти</a>
+            {% endif %}
+        </div>
+    </div>
+    <img src="{% static 'core/braslav-lakes.jpg' %}" width="1536" height="1024" alt="">
 </section>
+<div class="feature-grid">
+    <section class="panel">
+        <h2>Жильё рядом</h2>
+        <p>Сравните квартиры по цене, вместимости и расстоянию между ними.</p>
+    </section>
+    <section class="panel">
+        <h2>Общий маршрут</h2>
+        <p>Распределите места по дням, сверяясь с часами работы и бюджетом.</p>
+    </section>
+    <section class="panel">
+        <h2>Прозрачные расходы</h2>
+        <p>Запишите оплаты и посмотрите, кто кому сколько должен.</p>
+    </section>
+</div>
 {% endblock %}

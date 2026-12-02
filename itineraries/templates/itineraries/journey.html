@@ -13,7 +13,7 @@
     {% if organizer %}
         <p><a href="{% url 'itineraries:journey_edit' trip.pk %}">Изменить точки и параметры</a></p>
         {% if can_route %}
-            <form method="post" action="{% url 'itineraries:journey_recalculate' trip.pk %}">
+            <form method="post" data-pending action="{% url 'itineraries:journey_recalculate' trip.pk %}">
                 {% csrf_token %}
                 <button type="submit">Рассчитать через HeiGIT</button>
             </form>

@@ -4,7 +4,7 @@
 <section class="panel form-panel">
     <h1>Импорт жилья</h1>
     <p><a href="{% url 'accommodations:housing' trip.pk %}">К предложениям</a></p>
-    <form method="post" enctype="multipart/form-data">
+    <form method="post" enctype="multipart/form-data" data-pending>
         {% csrf_token %}
         {{ form.as_p }}
         <button type="submit">Проверить и сохранить</button>

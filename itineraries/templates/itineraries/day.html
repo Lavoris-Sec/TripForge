@@ -35,7 +35,7 @@
     <h2>Пешеходный маршрут</h2>
     {% include "itineraries/map.html" %}
     {% if organizer and can_route and trip.start_date <= day.date and day.date <= trip.end_date %}
-        <form method="post" action="{% url 'itineraries:day_recalculate' trip.pk day.pk %}">
+        <form method="post" data-pending action="{% url 'itineraries:day_recalculate' trip.pk day.pk %}">
             {% csrf_token %}
             <button type="submit">Рассчитать через HeiGIT</button>
         </form>

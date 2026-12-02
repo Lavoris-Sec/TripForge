@@ -16,6 +16,8 @@
 | `templates/base.html` | Общий каркас страниц, навигация и сообщения |
 | `accounts/templates/accounts/` | Шаблоны регистрации, входа и профиля |
 | `core/templates/core/home.html`, `core/static/core/site.css` | Главная страница и общие стили |
+| `core/static/core/forms.js`, `core/static/core/braslav-lakes.jpg`, `core/static/core/favicon.png` | Состояние отправки форм, иллюстрация на главной и значок вкладки |
+| `core/demo.py`, `core/management/commands/seed_tripforge_demo.py` | Приватный учебный сценарий для существующего аккаунта |
 | `trips/urls.py`, `trips/forms.py`, `trips/services.py` | Маршруты, формы поездки и предпочтений, проверки членства и операции с приглашениями |
 | `trips/migrations/0001_initial.py` | Первая схема поездок, участников, приглашений и предпочтений |
 | `trips/templates/trips/` | Список, детали, создание и редактирование, подтверждение удаления, принятие приглашения и предпочтения |

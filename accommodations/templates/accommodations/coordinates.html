@@ -16,7 +16,7 @@
     </form>
     {% if listing.address and listing.provenance != "demo" %}
         <p>Определение координат передаёт город и адрес сервису HeiGIT.</p>
-        <form method="post">
+        <form method="post" data-pending>
             {% csrf_token %}
             <button type="submit" name="action" value="geocode">Определить по адресу</button>
         </form>

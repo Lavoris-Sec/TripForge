@@ -36,6 +36,7 @@ class Trip(models.Model):
     housing_types = models.JSONField("Виды жилья", default=list, blank=True)
     max_distance_m = models.PositiveIntegerField("Максимум между объектами, м", default=1500)
     interests = models.CharField("Интересы группы", max_length=500, blank=True)
+    is_demo = models.BooleanField(default=False, editable=False)
     members = models.ManyToManyField(settings.AUTH_USER_MODEL, through="TripMember", related_name="trips")
 
     class Meta:

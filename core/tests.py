@@ -1,5 +1,12 @@
-from django.test import SimpleTestCase, override_settings
+from decimal import Decimal
+from io import StringIO
+
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+
+from trips.models import Trip
 
 
 class HomeTests(SimpleTestCase):
@@ -14,3 +21,27 @@ class HomeTests(SimpleTestCase):
         self.assertRedirects(
             self.client.get(reverse("core:home")), "https://testserver/", status_code=301,
         )
+
+
+@override_settings(SECURE_SSL_REDIRECT=False, TRIPFORGE_MAX_LODGINGS=3)
+class DemoTests(TestCase):
+    def test_seed_is_private_repeatable_and_marks_synthetic_records(self):
+        users = get_user_model().objects
+        owner = users.create_user(username="demo-owner")
+        outsider = users.create_user(username="outsider")
+        self.client.force_login(owner)
+        first = self.client.post(reverse("core:demo"))
+        trip = Trip.objects.get(is_demo=True)
+        self.assertRedirects(first, reverse("trips:detail", args=[trip.pk]))
+        self.assertEqual(trip.housing_plan.total, Decimal("371.00"))
+        self.assertTrue(trip.housing_plan.demo)
+        self.assertEqual(sum(trip.housing_plan.items.values_list("guests", flat=True)), 5)
+        self.assertEqual(trip.itinerary_days.get().stops.count(), 2)
+        self.assertEqual(trip.polls.count(), 1)
+
+        output = StringIO()
+        call_command("seed_tripforge_demo", owner.username, stdout=output)
+        self.assertIn("уже существует", output.getvalue())
+        self.assertEqual(Trip.objects.count(), 1)
+        self.client.force_login(outsider)
+        self.assertEqual(self.client.get(reverse("trips:detail", args=[trip.pk])).status_code, 404)
