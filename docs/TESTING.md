@@ -43,5 +43,6 @@ CI настроен на SQLite в Windows и Ubuntu 24.04 и системный
 | Реальная маршрутизация и Telegram | Ожидают ключ HeiGIT и токен бота. |
 | Живые источники | Доступ к автоматическому поиску жилья не подтверждён. Overpass не вернул HTTP-ответ. Ручной импорт доступен. |
 | Docker Compose | Заблокировано Microsoft Defender. Дальнейшие проверки выполняются без Docker. |
+| GitHub Actions | Пройдены три задания без Docker. SQLite на Windows и Ubuntu 24.04, PostgreSQL на Ubuntu 24.04. [Прогон для коммита 7bbdc8f](https://github.com/Lavoris-Sec/TripForge/actions/runs/46991516567). |
 
 `check` проверяет конфигурацию, а `makemigrations --check --dry-run` выявляет изменения моделей без записи миграций. Для проверки конфигурации развёртывания запустите `check --deploy` с выключенным `DJANGO_DEBUG`. Фактические результаты указаны в [PROGRESS.md](../PROGRESS.md).
