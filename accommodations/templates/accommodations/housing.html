@@ -30,11 +30,25 @@
     {% endif %}
     {% if organizer %}
         <h2>Подбор жилья</h2>
-        <p><a href="{% url 'accommodations:import' trip.pk %}">Импортировать CSV или JSON</a></p>
+        {% if online_enabled %}
+            <form method="post" data-pending action="{% url 'accommodations:search_online' trip.pk %}">
+                {% csrf_token %}
+                <button type="submit">Найти жильё и подобрать варианты</button>
+            </form>
+            <p>Справочные центры городов © <a href="https://www.geonames.org/">GeoNames</a>.</p>
+        {% endif %}
+        {% if brave_enabled %}
+            <form method="post" data-pending action="{% url 'accommodations:search_brave' trip.pk %}">
+                {% csrf_token %}
+                <button type="submit">Найти ссылки через Brave Search</button>
+            </form>
+        {% endif %}
+        <p><a href="{% url 'accommodations:offer' trip.pk %}">Добавить предложение</a>
+            · <a href="{% url 'accommodations:import' trip.pk %}">Импортировать CSV или JSON</a></p>
         <form method="post" data-pending action="{% url 'accommodations:search' trip.pk %}">
             {% csrf_token %}
             {{ search_form.as_p }}
-            <button type="submit">Подобрать варианты</button>
+            <button type="submit">Подобрать по сохранённым предложениям</button>
         </form>
     {% endif %}
     {% if last_run %}
@@ -48,6 +62,8 @@
                 · {{ offer.city }} · {% if offer.price_from %}от {% endif %}{{ offer.price }} BYN
                 {% if offer.price_unit == "night" %}за ночь{% else %}за проживание{% endif %}
                 {% if offer.capacity %}· до {{ offer.capacity }} чел.{% endif %}
+                {% if offer.availability == "unknown" %}· доступность неизвестна{% endif %}
+                · {{ offer.fetched_at|date:"d.m.Y H:i" }}
                 {% if offer.provenance == "demo" %}· демо{% endif %}
                 {% if organizer %}· <a href="{% url 'accommodations:coordinates' trip.pk offer.pk %}">Координаты</a>{% endif %}
             </li>

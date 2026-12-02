@@ -55,7 +55,7 @@ erDiagram
 | Модель | Поля и связи |
 | --- | --- |
 | `SourceListing` | FK `trip`, поля нормализованного [предложения](API.md), поисковый ключ `city_key`. URL уникален в поездке. Если источник даёт ID, пара `source`, `external_id` также уникальна в поездке. |
-| `SearchRun` | FK `trip`, время `created_at`, критерии `criteria`, варианты `plans` и признаки ограничений `demo`, `limited`, `timed_out`. |
+| `SearchRun` | FK `trip`, время `created_at`, критерии `criteria`, варианты `plans`, диагностика `source_diagnostics`, справочные объекты `source_references` и признаки ограничений `demo`, `limited`, `timed_out`. |
 | `AccommodationPlan` | Связь 1:1 с `trip`, FK на `run`, индекс варианта, `total`, `diameter_m` по прямой, `walking_max_m` при расчёте пешком, `saved_at`, флаги цены, происхождения и доступности. |
 | `PlanItem` | FK `plan`, назначенные гости `guests`, стоимость `cost` и `snapshot` с ценой, ссылкой и происхождением записи. |
 

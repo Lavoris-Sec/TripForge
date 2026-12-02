@@ -12,7 +12,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from providers.contracts import Availability, SearchCriteria
+from providers.contracts import Availability, Diagnostic, HousingReference, Provenance, SearchCriteria, SearchResult
 from providers.heigit import RoutingUnavailable, geocode, walking_diameter
 from providers.imports import import_listings
 from trips.models import BudgetMode, Transport, Trip, TripMember, TripRole
@@ -199,3 +199,51 @@ class HousingFlowTests(TestCase):
         self.client.force_login(self.member)
         self.assertContains(self.client.get(self.url("housing")), "Пешком между объектами")
         self.assertEqual(self.client.post(self.url("walking")).status_code, 404)
+
+    @override_settings(TRIPFORGE_OVERPASS_ENABLED=True)
+    def test_online_results_pass_only_supported_records_to_engine(self):
+        source = import_listings(DEMO, demo=True).records
+        records = tuple(replace(record, provenance=Provenance.LIVE, source="osm") for record in source)
+        reference = HousingReference(
+            "Hotel without price", "https://www.openstreetmap.org/node/7", records[0].type,
+            None, 53.9, 27.56, None, timezone.now(),
+        )
+        result = SearchResult(records, (Diagnostic("osm", "ok", "Источник ответил."),), references=(reference,))
+        self.client.force_login(self.organizer)
+        with patch("accommodations.views.OpenStreetMapHousing.search", return_value=result) as adapter:
+            response = self.client.post(self.url("search_online"))
+        adapter.assert_called_once()
+        run = SearchRun.objects.get()
+        self.assertRedirects(response, self.url("results", run.pk))
+        self.assertEqual(SourceListing.objects.count(), 2)
+        self.assertEqual(run.plans[0]["total"], "371.00")
+        self.assertContains(self.client.get(self.url("results", run.pk)), reference.title)
+        self.assertContains(self.client.get(self.url("reference_offer", run.pk, 0)), reference.source_url)
+        self.assertRedirects(self.client.post(self.url("offer"), {
+            "title": "Offer", "source_url": reference.source_url, "type": "hotel",
+            "capacity": "5", "price": "120.50", "price_unit": "night",
+        }), self.url("housing"))
+        self.assertEqual(SourceListing.objects.get(source="manual").availability, Availability.UNKNOWN)
+        self.client.force_login(self.member)
+        self.assertEqual(self.client.post(self.url("search_online")).status_code, 404)
+
+    @override_settings(BRAVE_SEARCH_API_KEY="test-value")
+    def test_brave_links_are_transient(self):
+        self.client.force_login(self.organizer)
+        with patch("accommodations.views.discover_links", return_value=[("https://realt.by/example", "Offer")]):
+            response = self.client.post(self.url("search_brave"))
+        self.assertContains(response, "https://realt.by/example")
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertFalse(SourceListing.objects.exists())
+        self.assertFalse(SearchRun.objects.exists())
+
+    @override_settings(TRIPFORGE_OVERPASS_ENABLED=False)
+    def test_licensed_snapshot_provides_real_references_without_inventing_prices(self):
+        self.client.force_login(self.organizer)
+        response = self.client.post(self.url("search_online"))
+        run = SearchRun.objects.get()
+        self.assertRedirects(response, self.url("results", run.pk))
+        self.assertTrue(run.source_references)
+        self.assertTrue(all(item["source"] == "geonames" for item in run.source_references))
+        self.assertFalse(SourceListing.objects.exists())
+        self.assertFalse(run.plans)

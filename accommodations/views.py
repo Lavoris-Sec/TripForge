@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -7,14 +8,18 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
 from django.views.generic import FormView
 
+from providers.brave import discover_links
 from providers.contracts import SearchCriteria
+from providers.contracts import Diagnostic, SearchResult
+from providers.geonames import housing_references
 from providers.heigit import RoutingUnavailable, geocode, walking_diameter
-from providers.search import build_search_query
+from providers.overpass import OpenStreetMapHousing
+from providers.search import ProviderUnavailable, build_search_query
 from trips.models import TripRole
 from trips.services import trip_membership
 
 from . import services
-from .forms import CoordinatesForm, HousingSearchForm, ListingImportForm
+from .forms import CoordinatesForm, HousingSearchForm, ListingImportForm, VerifiedOfferForm
 from .models import AccommodationPlan, SearchRun, SourceListing
 
 RECOMMENDATIONS = {"economy": "Экономный", "balanced": "Сбалансированный", "comfort": "Комфортный"}
@@ -37,6 +42,8 @@ def housing(request, trip_id):
         "plan": plan, "stale_plan": stale,
         "can_walk": plan is not None and not plan.demo and not stale and bool(services.walking_points(plan)),
         "last_run": trip.housing_searches.order_by("-pk").first(),
+        "online_enabled": not trip.is_demo,
+        "brave_enabled": bool(settings.BRAVE_SEARCH_API_KEY) and not trip.is_demo,
     })
 
 
@@ -66,6 +73,35 @@ class ListingImportView(LoginRequiredMixin, FormView):
         return redirect("accommodations:housing", trip_id=self.trip.pk)
 
 
+class VerifiedOfferView(ListingImportView):
+    template_name = "accommodations/offer.html"
+    form_class = VerifiedOfferForm
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), "city": self.trip.destination}
+
+    def get_initial(self):
+        run_id = self.kwargs.get("run_id")
+        if run_id is None:
+            return {}
+        run = get_object_or_404(SearchRun, pk=run_id, trip=self.trip)
+        if run.criteria != services.criteria_snapshot(self.trip):
+            return {}
+        index = self.kwargs["index"]
+        if index >= len(run.source_references):
+            return {}
+        reference = run.source_references[index]
+        return {field: reference[field] for field in ("title", "source_url", "address", "latitude", "longitude", "type")}
+
+    def form_valid(self, form):
+        written = services.store_import(self.request.user, self.trip.pk, form.result)
+        if written:
+            messages.success(self.request, "Предложение сохранено. Можно пересчитать варианты размещения.")
+        else:
+            messages.warning(self.request, "Ссылка совпала с предложением другого источника.")
+        return redirect("accommodations:housing", trip_id=self.trip.pk)
+
+
 @login_required
 @require_POST
 def search(request, trip_id):
@@ -75,6 +111,52 @@ def search(request, trip_id):
         run = services.run_search(request.user, trip_id, demo=form.cleaned_data["demo"])
         return redirect("accommodations:results", trip_id=trip_id, run_id=run.pk)
     return redirect("accommodations:housing", trip_id=trip_id)
+
+
+@login_required
+@require_POST
+def search_online(request, trip_id):
+    trip = trip_membership(request.user, trip_id, organizer=True).trip
+    if trip.is_demo:
+        messages.warning(request, "Для поиска по открытым данным создайте обычную поездку.")
+        return redirect("accommodations:housing", trip_id=trip_id)
+    snapshot = services.criteria_snapshot(trip)
+    criteria = SearchCriteria(trip.destination, trip.start_date, trip.end_date, trip.planned_guests)
+    coordinates = services.online_coordinates(trip)
+    source_result = OpenStreetMapHousing(coordinates).search(criteria)
+    if not source_result.records and not source_result.references:
+        references = housing_references(criteria.city, coordinates)
+        source_result = SearchResult(
+            diagnostics=(*source_result.diagnostics, Diagnostic(
+                "GeoNames", "snapshot", f"Справочных гостиниц в локальной выгрузке: {len(references)}.",
+            )), complete=source_result.complete, references=references,
+        )
+    try:
+        run = services.run_search(
+            request.user, trip_id, demo=False, source_result=source_result,
+            expected_criteria=snapshot, expected_coordinates=coordinates,
+        )
+    except ValueError as error:
+        messages.warning(request, str(error))
+        return redirect("accommodations:housing", trip_id=trip_id)
+    return redirect("accommodations:results", trip_id=trip_id, run_id=run.pk)
+
+
+@never_cache
+@login_required
+@require_POST
+def search_brave(request, trip_id):
+    trip = trip_membership(request.user, trip_id, organizer=True).trip
+    if trip.is_demo:
+        return redirect("accommodations:housing", trip_id=trip_id)
+    criteria = SearchCriteria(trip.destination, trip.start_date, trip.end_date, trip.planned_guests)
+    try:
+        links = discover_links(criteria)
+    except ProviderUnavailable as error:
+        messages.warning(request, str(error))
+        return redirect("accommodations:housing", trip_id=trip_id)
+    trip_membership(request.user, trip_id, organizer=True)
+    return render(request, "accommodations/discovery.html", {"trip": trip, "links": links})
 
 
 @never_cache

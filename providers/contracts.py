@@ -85,10 +85,24 @@ class Diagnostic:
 
 
 @dataclass(frozen=True, slots=True)
+class HousingReference:
+    title: str
+    source_url: str
+    type: HousingType
+    address: str | None
+    latitude: float
+    longitude: float
+    capacity: int | None
+    fetched_at: datetime
+    source: str = "osm"
+
+
+@dataclass(frozen=True, slots=True)
 class SearchResult:
     records: tuple[Listing, ...] = ()
     diagnostics: tuple[Diagnostic, ...] = ()
     complete: bool = True
+    references: tuple[HousingReference, ...] = ()
 
 
 class ListingAdapter(Protocol):

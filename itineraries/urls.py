@@ -6,6 +6,7 @@ app_name = "itineraries"
 urlpatterns = [
     path("route/", views.journey, name="journey"),
     path("route/edit/", views.JourneyEditView.as_view(), name="journey_edit"),
+    path("route/locate/", views.locate_journey, name="journey_locate"),
     path("route/recalculate/", views.recalculate, name="journey_recalculate"),
     path("activities/", views.activities, name="activities"),
     path("activities/new/", views.PlaceCreateView.as_view(), name="place_create"),

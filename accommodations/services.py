@@ -9,6 +9,8 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 
 from collaboration.services import notify_trip
+from itineraries.models import Journey
+from itineraries.services import point
 from providers.contracts import Provenance, SearchCriteria
 from trips.models import MemberStatus, Preference
 from trips.services import lock_trip_for
@@ -66,6 +68,11 @@ def criteria_snapshot(trip):
     }
 
 
+def online_coordinates(trip):
+    journey = Journey.objects.filter(trip=trip).first()
+    return point(journey.destination_latitude, journey.destination_longitude) if journey else None
+
+
 def _plan_data(plan):
     return {
         "total": str(plan.total), "diameter_m": ceil(plan.diameter_m),
@@ -88,8 +95,13 @@ def _plan_data(plan):
 
 
 @transaction.atomic
-def run_search(user, trip_id, *, demo):
+def run_search(user, trip_id, *, demo, source_result=None, expected_criteria=None, expected_coordinates=None):
     trip = lock_trip_for(user, trip_id, organizer=True).trip
+    snapshot = criteria_snapshot(trip)
+    if expected_criteria is not None and (snapshot != expected_criteria or online_coordinates(trip) != expected_coordinates):
+        raise ValueError("Параметры поездки изменились. Запустите поиск повторно.")
+    if source_result is not None:
+        store_import(user, trip_id, source_result)
     criteria = SearchCriteria(trip.destination, trip.start_date, trip.end_date, trip.planned_guests)
     queryset = SourceListing.objects.filter(trip=trip, city_key=criteria.city.casefold())
     if demo:
@@ -112,9 +124,13 @@ def run_search(user, trip_id, *, demo):
             snapshots[plan] = _plan_data(plan)
         snapshots[plan]["labels"].append(label)
     return SearchRun.objects.create(
-        trip=trip, criteria=criteria_snapshot(trip), demo=demo,
+        trip=trip, criteria=snapshot, demo=demo,
         plans=list(snapshots.values()), timed_out=result.timed_out,
         limited=result.limited or len(listings) > MAX_INPUT_ROWS,
+        source_diagnostics=[asdict(item) for item in source_result.diagnostics] if source_result else [],
+        source_references=[
+            {**asdict(item), "fetched_at": item.fetched_at.isoformat()} for item in source_result.references
+        ] if source_result else [],
     )
 
 

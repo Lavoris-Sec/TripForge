@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Результаты Brave Search — TripForge{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Результаты Brave Search</h1>
+    <p>Откройте объявление, чтобы сверить цену, вместимость и даты у источника.</p>
+    <ul>
+        {% for url, title in links %}
+            <li><a href="{{ url }}" rel="noreferrer">{{ title }}</a></li>
+        {% empty %}<li>Подходящих ссылок не найдено.</li>{% endfor %}
+    </ul>
+    <a href="{% url 'accommodations:housing' trip.pk %}">Вернуться к подбору жилья</a>
+</section>
+{% endblock %}

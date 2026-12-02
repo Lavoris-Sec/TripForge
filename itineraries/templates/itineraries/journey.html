@@ -12,6 +12,13 @@
     {% if journey.notes %}<p>{{ journey.notes }}</p>{% endif %}
     {% if organizer %}
         <p><a href="{% url 'itineraries:journey_edit' trip.pk %}">Изменить точки и параметры</a></p>
+        {% if can_locate %}
+            <form method="post" data-pending action="{% url 'itineraries:journey_locate' trip.pk %}">
+                {% csrf_token %}
+                <button type="submit">Определить недостающие точки по городам</button>
+            </form>
+            <p>Справочные центры городов © <a href="https://www.geonames.org/">GeoNames</a>.</p>
+        {% endif %}
         {% if can_route %}
             <form method="post" data-pending action="{% url 'itineraries:journey_recalculate' trip.pk %}">
                 {% csrf_token %}

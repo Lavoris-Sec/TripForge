@@ -149,6 +149,23 @@ class ItineraryTests(TestCase):
         self.assertEqual(self.trip.places.count(), 1)
         self.assertIsNone(self.trip.places.get().cost)
 
+    def test_locate_journey_uses_public_city_centres_and_preserves_manual_coordinate(self):
+        Journey.objects.create(trip=self.trip, origin_latitude=Decimal("53.61"), origin_longitude=Decimal("23.71"))
+        response = self.client.post(self.url("journey_locate"))
+        self.assertRedirects(response, self.url("journey"))
+        model = Journey.objects.get()
+        self.assertEqual(model.origin_latitude, Decimal("53.61"))
+        self.assertEqual(model.origin_longitude, Decimal("23.71"))
+        self.assertIsNotNone(model.destination_latitude)
+        self.assertIsNotNone(model.destination_longitude)
+
+    @override_settings(TRIPFORGE_OVERPASS_ENABLED=False)
+    def test_licensed_snapshot_feeds_the_activities_catalog(self):
+        Trip.objects.filter(pk=self.trip.pk).update(destination="Минск")
+        self.assertRedirects(self.client.post(self.url("load_sights")), self.url("activities"))
+        self.assertTrue(self.trip.places.filter(source="geonames", cost__isnull=True).exists())
+        self.assertContains(self.client.get(self.url("activities")), "GeoNames")
+
 
 class RoutingContractTests(TestCase):
     def test_uses_only_validated_geometry_and_summary(self):

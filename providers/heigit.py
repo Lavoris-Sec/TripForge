@@ -6,6 +6,7 @@ from math import ceil, isfinite
 from django.conf import settings
 from django.core.cache import cache
 
+from .cities import city_point
 from .http import ProviderResponseError, fetch_json
 
 API_ROOT = "https://api.heigit.org"
@@ -27,7 +28,11 @@ def _request_data(path, *, query=None, payload=None):
             "GET" if payload is None else "POST", API_ROOT + path, timeout=4,
             params=query, headers=headers, payload=payload,
         )
-    except ProviderResponseError:
+    except ProviderResponseError as error:
+        if error.status in (401, 403):
+            raise RoutingUnavailable("HeiGIT отклонил запрос. Проверьте ключ и разрешения сервиса.") from None
+        if error.status == 429:
+            raise RoutingUnavailable("Лимит запросов HeiGIT исчерпан. Повторите позже.") from None
         raise RoutingUnavailable("Геосервис временно недоступен.") from None
 
 
@@ -40,16 +45,19 @@ def validate_coordinate(coordinate):
     return lon, lat
 
 
-def geocode(text):
+def geocode(text, *, city_only=False):
     normalized = " ".join(text.split())
     digest = hashlib.sha256(normalized.casefold().encode("utf-8")).hexdigest()
-    key = f"heigit:geocode:by:{digest}"
+    key = f"heigit:geocode:by:{city_only}:{digest}"
     if not settings.HEIGIT_API_KEY:
         raise RoutingUnavailable("Геокодирование отключено. Ключ HeiGIT не настроен.")
     cached = cache.get(key)
     if cached is not None:
         return cached
-    data = _request_data("/pelias/v1/search", query={"text": normalized, "boundary.country": "BY", "size": 1})
+    query = {"text": normalized, "boundary.country": "BY", "size": 1}
+    if city_only:
+        query["layers"] = "locality,localadmin"
+    data = _request_data("/pelias/v1/search", query=query)
     try:
         feature = data["features"][0]
         if feature["geometry"]["type"] != "Point" or feature["properties"]["country_a"] != "BLR":
@@ -58,6 +66,13 @@ def geocode(text):
         label = feature["properties"]["label"]
         if not isinstance(label, str):
             raise ValueError
+        if city_only:
+            found_name = feature["properties"]["name"]
+            if not isinstance(found_name, str):
+                raise ValueError
+            expected = city_point(normalized)
+            if found_name.casefold() != normalized.casefold() and (expected is None or city_point(found_name) != expected):
+                raise ValueError
         match = {"longitude": round(lon, 6), "latitude": round(lat, 6), "label": label[:200]}
     except (IndexError, KeyError, TypeError, ValueError):
         raise RoutingUnavailable("Геосервис не вернул подходящего адреса в Беларуси.") from None

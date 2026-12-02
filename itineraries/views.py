@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -9,7 +10,9 @@ from django.views.decorators.http import require_POST, require_safe
 from django.views.generic import FormView
 
 from collaboration.services import notify_trip
-from providers.heigit import RoutingUnavailable, directions
+from providers.cities import city_point
+from providers.geonames import place_references
+from providers.heigit import RoutingUnavailable, directions, geocode
 from providers.overpass import nearby_sights
 from trips.models import TripRole
 from trips.services import lock_trip_for, trip_membership
@@ -45,6 +48,9 @@ def journey(request, trip_id):
         "trip": trip, "journey": model, "organizer": membership.role == TripRole.ORGANIZER,
         "map_data": _map_context(markers, route), "route": route,
         "can_route": profile is not None and len(markers) == 2,
+        "can_locate": len(markers) < 2 and not trip.is_demo and (
+            bool(settings.HEIGIT_API_KEY) or city_point(trip.origin) is not None or city_point(trip.destination) is not None
+        ),
     })
 
 
@@ -292,27 +298,72 @@ def recalculate(request, trip_id, day_id=None):
 
 @require_POST
 @login_required
+def locate_journey(request, trip_id):
+    trip = trip_membership(request.user, trip_id, organizer=True).trip
+    response = redirect("itineraries:journey", trip_id=trip_id)
+    if trip.is_demo:
+        return response
+    journey = Journey.objects.filter(trip=trip).first()
+    labels = {"origin": trip.origin, "destination": trip.destination}
+    matches = {}
+    for role, name in labels.items():
+        if journey and services.point(getattr(journey, f"{role}_latitude"), getattr(journey, f"{role}_longitude")):
+            continue
+        try:
+            if settings.HEIGIT_API_KEY:
+                matches[role] = geocode(name, city_only=True)
+            elif (coordinates := city_point(name)) is not None:
+                matches[role] = {"longitude": coordinates[0], "latitude": coordinates[1]}
+            else:
+                raise RoutingUnavailable("Город отсутствует в локальном справочнике. Укажите его точку на карте.")
+        except RoutingUnavailable as error:
+            messages.warning(request, f"{name}. {error}")
+    if matches:
+        with transaction.atomic():
+            trip = lock_trip_for(request.user, trip_id, organizer=True).trip
+            if labels != {"origin": trip.origin, "destination": trip.destination}:
+                messages.warning(request, "Города изменились. Запустите геокодирование ещё раз.")
+                return response
+            journey, _ = Journey.objects.get_or_create(trip=trip)
+            for role, match in matches.items():
+                if services.point(getattr(journey, f"{role}_latitude"), getattr(journey, f"{role}_longitude")):
+                    continue
+                setattr(journey, f"{role}_latitude", match["latitude"])
+                setattr(journey, f"{role}_longitude", match["longitude"])
+                journey.save(update_fields=[f"{role}_latitude", f"{role}_longitude"])
+        messages.success(request, "Проверьте найденные точки на карте перед расчётом маршрута.")
+    return response
+
+
+@require_POST
+@login_required
 def load_sights(request, trip_id):
     trip = trip_membership(request.user, trip_id, organizer=True).trip
     model = Journey.objects.filter(trip=trip).first()
     coordinates = services.point(model.destination_latitude, model.destination_longitude) if model else None
-    if coordinates is None:
-        messages.warning(request, "Сначала укажите координаты назначения на странице маршрута.")
+    city, interests = trip.destination, trip.interests
+    if trip.is_demo:
+        messages.warning(request, "Для живого поиска мест создайте обычную поездку.")
         return redirect("itineraries:activities", trip_id=trip_id)
     try:
-        results = nearby_sights(*coordinates)
+        results = nearby_sights(*(coordinates or (None, None)), city=city, interests=interests)
     except RoutingUnavailable as error:
         messages.warning(request, str(error))
-        return redirect("itineraries:activities", trip_id=trip_id)
+        results = []
+    if not results:
+        results = place_references(city, coordinates, interests=interests)
+        messages.info(request, f"Найдено в локальной выгрузке GeoNames: {len(results)}.")
     with transaction.atomic():
         trip = lock_trip_for(request.user, trip_id, organizer=True).trip
         current = Journey.objects.filter(trip=trip).first()
-        if current is None or services.point(current.destination_latitude, current.destination_longitude) != coordinates:
-            messages.warning(request, "Точка назначения изменилась. Запустите поиск ещё раз.")
+        current_coordinates = services.point(current.destination_latitude, current.destination_longitude) if current else None
+        if current_coordinates != coordinates or (trip.destination, trip.interests) != (city, interests):
+            messages.warning(request, "Параметры поиска изменились. Запустите поиск ещё раз.")
             return redirect("itineraries:activities", trip_id=trip_id)
         for sight in results:
             values = dict(sight)
             identifier = values.pop("external_id")
-            Place.objects.get_or_create(trip=trip, source="osm", external_id=identifier, defaults=values)
-    messages.info(request, f"Проверено объектов OpenStreetMap: {len(results)}.")
+            source = values.pop("source", "osm")
+            Place.objects.get_or_create(trip=trip, source=source, external_id=identifier, defaults=values)
+    messages.info(request, f"Обработано мест: {len(results)}.")
     return redirect("itineraries:activities", trip_id=trip_id)

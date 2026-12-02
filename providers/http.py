@@ -10,8 +10,9 @@ MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 class ProviderResponseError(Exception):
     """Transport failure with optional HTTP status and no request data."""
 
-    def __init__(self, status=None):
+    def __init__(self, status=None, reason="invalid_response"):
         self.status = status
+        self.reason = reason
         super().__init__(f"HTTP {status}" if status is not None else "Provider unavailable")
 
 
@@ -29,5 +30,9 @@ def fetch_json(method, url, *, timeout, params=None, headers=None, form=None, pa
         return json.loads(content)
     except httpx.HTTPStatusError as error:
         raise ProviderResponseError(error.response.status_code) from None
-    except (httpx.RequestError, ValueError, RecursionError):
+    except httpx.TimeoutException:
+        raise ProviderResponseError(reason="timeout") from None
+    except httpx.RequestError:
+        raise ProviderResponseError(reason="network") from None
+    except (ValueError, RecursionError):
         raise ProviderResponseError from None

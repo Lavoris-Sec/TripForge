@@ -33,6 +33,9 @@
 | `accommodations/migrations/0001_initial.py` | Первая схема хранения предложений, запусков и плана |
 | `accommodations/templates/accommodations/` | Список жилья, импорт, результаты и подтверждение координат |
 | `providers/overpass.py` | Импорт мест из Overpass |
+| `providers/brave.py`, `providers/cities.py`, `providers/geonames.py`, `providers/data/` | Поисковые ссылки Brave, центры городов и датированные справочные объекты GeoNames |
+| `core/form_fields.py`, `config/environment.py` | Общие календарные поля и загрузка локальных настроек |
+| `core/management/commands/probe_tripforge_service.py` | Проверка одного внешнего сервиса без вывода секретов |
 | `itineraries/models.py`, `itineraries/migrations/` | Точки маршрута, места, акции и план дня, миграция схемы |
 | `itineraries/forms.py`, `itineraries/views.py`, `itineraries/urls.py` | Проверяемые формы и маршруты для просмотра и редактирования |
 | `itineraries/services.py`, `itineraries/scheduling.py` | Проверка интервалов, подготовка координат и распределение посещений |

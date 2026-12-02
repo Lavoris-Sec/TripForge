@@ -3,6 +3,7 @@
 import os
 
 from dotenv import dotenv_values
+from django.core.exceptions import ImproperlyConfigured
 
 
 def load_local_settings(path):
@@ -11,6 +12,8 @@ def load_local_settings(path):
             values = dotenv_values(stream=file, interpolate=False)
     except FileNotFoundError:
         return
+    except UnicodeError:
+        raise ImproperlyConfigured("The local .env must be UTF-8.") from None
     for key, value in values.items():
         if value is not None and (
             key.startswith(("TRIPFORGE_", "DJANGO_", "POSTGRES_"))

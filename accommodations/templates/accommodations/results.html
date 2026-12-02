@@ -5,6 +5,25 @@
     <h1>Результаты подбора</h1>
     <p><a href="{% url 'accommodations:housing' trip.pk %}">К предложениям</a></p>
     {% if run.demo %}<p>Демонстрационные данные</p>{% endif %}
+    {% if run.source_diagnostics %}
+        <h2>Источники поиска</h2>
+        <ul>{% for item in run.source_diagnostics %}<li>{{ item.source }} · {{ item.message }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if run.source_references %}
+        <h2>Найденное жильё без данных для расчёта</h2>
+        <p>Проверьте цену, вместимость конкретного номера и даты у владельца объекта.</p>
+        <ul>
+            {% for item in run.source_references %}
+                <li><a href="{{ item.source_url }}" rel="noreferrer">{{ item.title }}</a>{% if item.address %} · {{ item.address }}{% endif %}
+                    {% if item.capacity %} · указанная вместимость {{ item.capacity }}{% endif %}
+                    · {{ item.latitude }}, {{ item.longitude }} · наличие на даты неизвестно
+                    · получено <time datetime="{{ item.fetched_at }}">{{ item.fetched_at }}</time>
+                    {% if item.source == "geonames" %}· снимок <a href="https://www.geonames.org/">GeoNames</a>
+                    {% else %}· © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>{% endif %}
+                    {% if can_save %}· <a href="{% url 'accommodations:reference_offer' trip.pk run.pk forloop.counter0 %}">Внести цену и вместимость</a>{% endif %}</li>
+            {% endfor %}
+        </ul>
+    {% endif %}
     {% if stale %}<p>Параметры поездки изменились. Выполните новый подбор.</p>{% endif %}
     {% if run.timed_out %}
         <p>Подбор превысил лимит времени. Уточните город, виды жилья или бюджет.</p>

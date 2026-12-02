@@ -57,6 +57,8 @@ class SearchRun(models.Model):
     limited = models.BooleanField(default=False)
     timed_out = models.BooleanField(default=False)
     plans = models.JSONField(default=list)
+    source_diagnostics = models.JSONField(default=list, blank=True)
+    source_references = models.JSONField(default=list, blank=True)
 
 
 class AccommodationPlan(models.Model):

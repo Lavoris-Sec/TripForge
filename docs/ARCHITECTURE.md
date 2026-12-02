@@ -20,6 +20,8 @@ flowchart LR
     Housing --> Access
     Housing --> Import
     Housing --> Engine["TripForge Engine"]
+    Housing --> Discovery["Overpass, GeoNames, ссылки Brave"]
+    Discovery --> Import
     Engine --> Contract
     Housing --> ORM
     Housing --> Geo["Кеш и геокодирование HeiGIT"]
