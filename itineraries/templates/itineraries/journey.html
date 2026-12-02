@@ -1,0 +1,23 @@
+{% extends "itineraries/map_base.html" %}
+{% block title %}Маршрут — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Маршрут</h1>
+    <p><a href="{% url 'trips:detail' trip.pk %}">{{ trip.title }}</a></p>
+    <p>{{ trip.origin }} → {{ trip.destination }} · {{ trip.get_transport_display }}</p>
+    {% include "itineraries/map.html" %}
+    {% if journey.departure %}<p>Отправление — {{ journey.departure }}</p>{% endif %}
+    {% if journey.arrival %}<p>Прибытие — {{ journey.arrival }}</p>{% endif %}
+    {% if journey.ticket_url %}<p><a href="{{ journey.ticket_url }}" rel="noreferrer">Расписание или билеты</a></p>{% endif %}
+    {% if journey.notes %}<p>{{ journey.notes }}</p>{% endif %}
+    {% if organizer %}
+        <p><a href="{% url 'itineraries:journey_edit' trip.pk %}">Изменить точки и параметры</a></p>
+        {% if can_route %}
+            <form method="post" action="{% url 'itineraries:journey_recalculate' trip.pk %}">
+                {% csrf_token %}
+                <button type="submit">Рассчитать через HeiGIT</button>
+            </form>
+        {% endif %}
+    {% endif %}
+</section>
+{% endblock %}

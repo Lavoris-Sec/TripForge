@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}План по дням — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>План по дням</h1>
+    <p><a href="{% url 'trips:detail' trip.pk %}">{{ trip.title }}</a></p>
+    {% if organizer %}<p><a class="button" href="{% url 'itineraries:day_create' trip.pk %}">Добавить день</a></p>{% endif %}
+    <ul>
+        {% for day in trip.itinerary_days.all %}
+            <li><a href="{% url 'itineraries:day' trip.pk day.pk %}">{{ day.date }}</a>
+                · {{ day.start_time|time:"H:i" }}–{{ day.end_time|time:"H:i" }}
+                {% if day.date < trip.start_date or day.date > trip.end_date %}· вне новых дат поездки{% endif %}
+            </li>
+        {% empty %}<li>Добавьте день, чтобы запланировать посещения.</li>{% endfor %}
+    </ul>
+</section>
+{% endblock %}

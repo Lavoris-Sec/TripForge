@@ -23,6 +23,12 @@ flowchart LR
     Engine --> Contract
     Housing --> ORM
     Housing --> Geo["Кеш и геокодирование HeiGIT"]
+    Urls --> Itinerary["Представления itineraries"]
+    Itinerary --> Access
+    Itinerary --> Geo
+    Itinerary --> Overpass["Overpass API"]
+    Itinerary --> ORM
+    Itinerary --> Leaflet["Leaflet и тайлы OSM в браузере"]
     Form --> ORM
     Admin --> ORM["Django ORM"]
     ORM --> SQLite[("SQLite")]
@@ -39,5 +45,6 @@ flowchart LR
 | `accommodations` | Импорт, предложения, геокодирование и подбор комбинаций жилья |
 | `core` | Главная страница и общие элементы |
 | `providers` | Контракт и нормализация предложений, кеш и терминальный Search Lab |
+| `itineraries` | Маршрут, места и акции, план по дням |
 
 Форма регистрации проверяет имя и пароль, сохраняет пользователя и перенаправляет браузер на страницу входа. Это шаблон Post/Redirect/Get. Обновление страницы после успешной операции повторяет GET.

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from math import isfinite
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -17,7 +18,7 @@ class RoutingUnavailable(Exception):
     """A provider is disabled, unavailable or returned an unusable result."""
 
 
-class _NoRedirect(HTTPRedirectHandler):
+class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, message, headers, new_url):
         return None
 
@@ -34,7 +35,7 @@ def _request_data(path, *, query=None, payload=None):
         "Content-Type": "application/json", "User-Agent": "TripForge/2.0",
     })
     try:
-        with build_opener(_NoRedirect()).open(request, timeout=4) as response:
+        with build_opener(NoRedirect()).open(request, timeout=4) as response:
             data = response.read(MAX_RESPONSE_BYTES + 1)
         if len(data) > MAX_RESPONSE_BYTES:
             raise ValueError
@@ -75,3 +76,27 @@ def geocode(text):
         raise RoutingUnavailable("Геосервис не вернул подходящего адреса в Беларуси.") from None
     cache.set(key, match, timeout=600)
     return match
+
+
+def directions(profile, points):
+    if profile not in {"driving-car", "cycling-regular", "foot-walking"} or not 2 <= len(points) <= 25:
+        raise RoutingUnavailable("Для маршрута нужны от 2 до 25 точек и поддерживаемый транспорт.")
+    try:
+        coordinates = [validate_coordinate(point) for point in points]
+    except (TypeError, ValueError):
+        raise RoutingUnavailable("Проверьте координаты маршрута.") from None
+    data = _request_data(f"/openrouteservice/v2/directions/{profile}/geojson", payload={"coordinates": coordinates})
+    try:
+        feature = data["features"][0]
+        geometry = feature["geometry"]
+        if geometry["type"] != "LineString" or len(geometry["coordinates"]) < 2:
+            raise ValueError
+        route = [validate_coordinate(point) for point in geometry["coordinates"]]
+        summary = feature["properties"]["summary"]
+        distance = float(summary["distance"])
+        duration = float(summary["duration"])
+        if not (isfinite(distance) and distance >= 0 and isfinite(duration) and duration >= 0):
+            raise ValueError
+        return {"points": route, "meters": round(distance), "seconds": round(duration), "profile": profile}
+    except (IndexError, KeyError, TypeError, ValueError, OverflowError):
+        raise RoutingUnavailable("Геосервис не вернул маршрут с расстоянием и временем.") from None

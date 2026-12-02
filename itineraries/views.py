@@ -1,0 +1,312 @@
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db import transaction
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_POST, require_safe
+from django.views.generic import FormView
+
+from providers.heigit import RoutingUnavailable, directions
+from providers.overpass import nearby_sights
+from trips.models import TripRole
+from trips.services import lock_trip_for, trip_membership
+
+from . import services
+from .forms import DayForm, DealForm, JourneyForm, PlaceForm, StopForm
+from .models import ItineraryDay, ItineraryStop, Journey, Place
+from .scheduling import propose_stops
+
+
+def _map_context(markers, route):
+    return {"markers": [marker for marker in markers if marker["point"] is not None], "line": route.get("points", [])}
+
+
+def _render_map(request, template, context):
+    response = render(request, template, context)
+    # OSM tile requests need the public origin, while private trip paths stay same-origin.
+    response["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
+
+
+@require_safe
+@login_required
+@never_cache
+def journey(request, trip_id):
+    membership = trip_membership(request.user, trip_id)
+    trip = membership.trip
+    model = Journey.objects.filter(trip=trip).first()
+    markers = services.journey_markers(trip, model)
+    profile = services.JOURNEY_PROFILES.get(trip.transport)
+    route = services.current_route(model.route, services.route_signature(profile, markers)) if model else {}
+    return _render_map(request, "itineraries/journey.html", {
+        "trip": trip, "journey": model, "organizer": membership.role == TripRole.ORGANIZER,
+        "map_data": _map_context(markers, route), "route": route,
+        "can_route": profile is not None and len(markers) == 2,
+    })
+
+
+@require_safe
+@login_required
+def activities(request, trip_id):
+    membership = trip_membership(request.user, trip_id)
+    trip = membership.trip
+    return render(request, "itineraries/activities.html", {
+        "trip": trip, "organizer": membership.role == TripRole.ORGANIZER,
+        "places": trip.places.all(), "deals": trip.deals.all(),
+    })
+
+
+@require_safe
+@login_required
+def itinerary(request, trip_id):
+    membership = trip_membership(request.user, trip_id)
+    return render(request, "itineraries/itinerary.html", {
+        "trip": membership.trip, "organizer": membership.role == TripRole.ORGANIZER,
+    })
+
+
+@require_safe
+@login_required
+@never_cache
+def day(request, trip_id, day_id):
+    membership = trip_membership(request.user, trip_id)
+    model = get_object_or_404(ItineraryDay, pk=day_id, trip_id=trip_id)
+    stops = list(model.stops.select_related("place").all())
+    markers = services.day_points(model)
+    route = services.current_route(model.route, services.route_signature("foot-walking", markers))
+    return _render_map(request, "itineraries/day.html", {
+        "trip": membership.trip, "day": model, "stops": stops, "route": route,
+        "organizer": membership.role == TripRole.ORGANIZER, "map_data": _map_context(markers, route),
+        "can_route": 2 <= len(markers) <= 25 and all(marker["point"] is not None for marker in markers),
+    })
+
+
+class OrganizerForm(LoginRequiredMixin, FormView):
+    template_name = "itineraries/form.html"
+    title = ""
+    destination = ""
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            self.trip = trip_membership(request.user, kwargs["trip_id"], organizer=True).trip
+        return super().dispatch(request, *args, **kwargs)
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        self.trip = lock_trip_for(request.user, self.trip.pk, organizer=True).trip
+        return super().post(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        return super().get_context_data(title=self.title, trip=self.trip, **kwargs)
+
+    def form_valid(self, form):
+        model = form.save(commit=False)
+        model.trip = self.trip
+        model.save()
+        return redirect(self.destination, trip_id=self.trip.pk)
+
+
+class JourneyEditView(OrganizerForm):
+    form_class = JourneyForm
+    title = "Точки и параметры поездки"
+    destination = "itineraries:journey"
+
+    def get_form_kwargs(self):
+        instance = Journey.objects.filter(trip=self.trip).first()
+        return dict(super().get_form_kwargs(), instance=instance)
+
+
+class PlaceCreateView(OrganizerForm):
+    form_class = PlaceForm
+    title = "Добавить место"
+    destination = "itineraries:activities"
+
+
+class PlaceEditView(PlaceCreateView):
+    title = "Изменить место"
+
+    def get_form_kwargs(self):
+        place = get_object_or_404(self.trip.places, pk=self.kwargs["place_id"])
+        return dict(super().get_form_kwargs(), instance=place)
+
+    def form_valid(self, form):
+        place = form.instance
+        for stop in place.stops.select_related("day"):
+            siblings = stop.day.stops.select_related("place").exclude(pk=stop.pk)
+            issue = services.validate_stop(stop.day, place, stop.start_time, stop.minutes, siblings)
+            if issue:
+                form.add_error(None, f"{stop.day.date:%d.%m.%Y}. {issue}")
+                return self.form_invalid(form)
+        return super().form_valid(form)
+
+
+class DealImportView(OrganizerForm):
+    form_class = DealForm
+    title = "Импорт акции Slivki"
+    destination = "itineraries:activities"
+
+    def form_valid(self, form):
+        if self.trip.deals.filter(source_url=form.cleaned_data["source_url"]).exists():
+            form.add_error("source_url", "Эта акция уже есть в поездке.")
+            return self.form_invalid(form)
+        return super().form_valid(form)
+
+
+class DayCreateView(OrganizerForm):
+    form_class = DayForm
+    title = "Добавить день"
+    destination = "itineraries:itinerary"
+
+    def get_initial(self):
+        return {"date": self.trip.start_date, "start_time": "09:00", "end_time": "18:00"}
+
+    def get_form_kwargs(self):
+        return dict(super().get_form_kwargs(), trip=self.trip)
+
+    def form_valid(self, form):
+        if self.trip.itinerary_days.filter(date=form.cleaned_data["date"]).exclude(pk=form.instance.pk).exists():
+            form.add_error("date", "Этот день уже есть в плане.")
+            return self.form_invalid(form)
+        return super().form_valid(form)
+
+
+class DayEditView(DayCreateView):
+    title = "Изменить день"
+
+    def get_initial(self):
+        return {}
+
+    def get_form_kwargs(self):
+        model = get_object_or_404(self.trip.itinerary_days, pk=self.kwargs["day_id"])
+        return dict(super().get_form_kwargs(), instance=model)
+
+    def form_valid(self, form):
+        model = form.instance
+        stops = list(model.stops.select_related("place"))
+        for stop in stops:
+            others = [other for other in stops if other.pk != stop.pk]
+            issue = services.validate_stop(model, stop.place, stop.start_time, stop.minutes, others)
+            if issue:
+                form.add_error(None, f"{stop.place.name}. {issue}")
+                return self.form_invalid(form)
+        return super().form_valid(form)
+
+
+class StopEditView(OrganizerForm):
+    form_class = StopForm
+    title = "Посещение"
+
+    def get_form_kwargs(self):
+        self.day = get_object_or_404(ItineraryDay, trip=self.trip, pk=self.kwargs["day_id"])
+        if not self.trip.start_date <= self.day.date <= self.trip.end_date:
+            raise Http404
+        stop_id = self.kwargs.get("stop_id")
+        instance = get_object_or_404(self.day.stops, pk=stop_id) if stop_id else None
+        return dict(super().get_form_kwargs(), trip=self.trip, instance=instance)
+
+    def form_valid(self, form):
+        stops = self.day.stops.select_related("place").exclude(pk=form.instance.pk)
+        issue = services.validate_stop(
+            self.day, form.cleaned_data["place"], form.cleaned_data["start_time"],
+            form.cleaned_data["minutes"], stops,
+        )
+        if issue:
+            form.add_error(None, issue)
+            return self.form_invalid(form)
+        model = form.save(commit=False)
+        model.day = self.day
+        model.save()
+        return redirect("itineraries:day", trip_id=self.trip.pk, day_id=self.day.pk)
+
+
+@require_POST
+@login_required
+@transaction.atomic
+def remove_stop(request, trip_id, day_id, stop_id):
+    trip = lock_trip_for(request.user, trip_id, organizer=True).trip
+    stop = get_object_or_404(ItineraryStop, day__trip=trip, day_id=day_id, pk=stop_id)
+    stop.delete()
+    return redirect("itineraries:day", trip_id=trip_id, day_id=day_id)
+
+
+@require_POST
+@login_required
+@transaction.atomic
+def fill_day(request, trip_id, day_id):
+    trip = lock_trip_for(request.user, trip_id, organizer=True).trip
+    model = get_object_or_404(ItineraryDay, trip=trip, pk=day_id)
+    if not trip.start_date <= model.date <= trip.end_date:
+        raise Http404
+    stops = list(model.stops.select_related("place"))
+    suggestions = propose_stops(model, trip.places.all(), stops, trip.interests)
+    ItineraryStop.objects.bulk_create(
+        ItineraryStop(day=model, place=place, start_time=start, minutes=minutes)
+        for place, start, minutes in suggestions
+    )
+    messages.info(request, f"Добавлено посещений: {len(suggestions)}.")
+    return redirect("itineraries:day", trip_id=trip_id, day_id=day_id)
+
+
+def _route_target(trip, day_id):
+    if day_id is not None:
+        model = get_object_or_404(ItineraryDay, trip=trip, pk=day_id)
+        if not trip.start_date <= model.date <= trip.end_date:
+            raise Http404
+        return model, services.route_signature("foot-walking", services.day_points(model))
+    model = get_object_or_404(Journey, trip=trip)
+    return model, services.route_signature(services.JOURNEY_PROFILES.get(trip.transport), services.journey_markers(trip, model))
+
+
+@require_POST
+@login_required
+def recalculate(request, trip_id, day_id=None):
+    trip = trip_membership(request.user, trip_id, organizer=True).trip
+    _, signature = _route_target(trip, day_id)
+    if day_id is not None:
+        response = redirect("itineraries:day", trip_id=trip_id, day_id=day_id)
+    else:
+        response = redirect("itineraries:journey", trip_id=trip_id)
+    try:
+        result = directions(signature["profile"], signature["points"])
+    except RoutingUnavailable as error:
+        messages.warning(request, str(error))
+        return response
+    with transaction.atomic():
+        trip = lock_trip_for(request.user, trip_id, organizer=True).trip
+        model, current = _route_target(trip, day_id)
+        if current == signature:
+            model.route = {**result, "input": signature}
+            model.save(update_fields=["route"])
+        else:
+            messages.warning(request, "Точки изменились. Запустите расчёт ещё раз.")
+    return response
+
+
+@require_POST
+@login_required
+def load_sights(request, trip_id):
+    trip = trip_membership(request.user, trip_id, organizer=True).trip
+    model = Journey.objects.filter(trip=trip).first()
+    coordinates = services.point(model.destination_latitude, model.destination_longitude) if model else None
+    if coordinates is None:
+        messages.warning(request, "Сначала укажите координаты назначения на странице маршрута.")
+        return redirect("itineraries:activities", trip_id=trip_id)
+    try:
+        results = nearby_sights(*coordinates)
+    except RoutingUnavailable as error:
+        messages.warning(request, str(error))
+        return redirect("itineraries:activities", trip_id=trip_id)
+    with transaction.atomic():
+        trip = lock_trip_for(request.user, trip_id, organizer=True).trip
+        current = Journey.objects.filter(trip=trip).first()
+        if current is None or services.point(current.destination_latitude, current.destination_longitude) != coordinates:
+            messages.warning(request, "Точка назначения изменилась. Запустите поиск ещё раз.")
+            return redirect("itineraries:activities", trip_id=trip_id)
+        for sight in results:
+            values = dict(sight)
+            identifier = values.pop("external_id")
+            Place.objects.get_or_create(trip=trip, source="osm", external_id=identifier, defaults=values)
+    messages.info(request, f"Проверено объектов OpenStreetMap: {len(results)}.")
+    return redirect("itineraries:activities", trip_id=trip_id)

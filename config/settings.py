@@ -33,6 +33,7 @@ SECURE_SSL_REDIRECT = not DEBUG
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 HEIGIT_API_KEY = os.environ.get('HEIGIT_API_KEY', '').strip()
+TRIPFORGE_OVERPASS_ENABLED = os.environ.get('TRIPFORGE_OVERPASS_ENABLED') == '1'
 
 try:
     TRIPFORGE_MAX_LODGINGS = int(os.environ.get('TRIPFORGE_MAX_LODGINGS') or '3')
@@ -56,6 +57,7 @@ INSTALLED_APPS = [
     'core.apps.CoreConfig',
     'trips.apps.TripsConfig',
     'providers',
+    'itineraries',
 ]
 
 MIDDLEWARE = [

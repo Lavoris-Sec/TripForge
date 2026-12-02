@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Места и скидки — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Места и скидки</h1>
+    <p><a href="{% url 'trips:detail' trip.pk %}">{{ trip.title }}</a></p>
+    {% if organizer %}
+        <p class="nav-links">
+            <a href="{% url 'itineraries:place_create' trip.pk %}">Добавить место</a>
+            <a href="{% url 'itineraries:deal_import' trip.pk %}">Импортировать акцию Slivki</a>
+        </p>
+        <form method="post" action="{% url 'itineraries:load_sights' trip.pk %}">
+            {% csrf_token %}
+            <button type="submit">Найти достопримечательности OpenStreetMap</button>
+        </form>
+    {% endif %}
+    <h2>Места</h2>
+    <ul>
+        {% for place in places %}
+            <li>
+                {% if place.source_url %}<a href="{{ place.source_url }}" rel="noreferrer">{{ place.name }}</a>{% else %}{{ place.name }}{% endif %}
+                {% if place.address %}· {{ place.address }}{% endif %}
+                {% if place.open_from %}· {{ place.open_from|time:"H:i" }}–{{ place.open_until|time:"H:i" }}{% else %}· часы неизвестны{% endif %}
+                {% if place.cost != None %}· {{ place.cost }} BYN{% else %}· стоимость неизвестна{% endif %}
+                {% if place.source == "osm" %}· © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>{% endif %}
+                {% if organizer %}· <a href="{% url 'itineraries:place_edit' trip.pk place.pk %}">Изменить</a>{% endif %}
+            </li>
+        {% empty %}<li>В поездке пока нет мест.</li>{% endfor %}
+    </ul>
+    <h2>Акции</h2>
+    <ul>
+        {% for deal in deals %}
+            <li><a href="{{ deal.source_url }}" rel="noreferrer">{{ deal.title }}</a>
+                {% if deal.price != None %}· {{ deal.price }} BYN{% endif %}
+                {% if deal.valid_until %}· до {{ deal.valid_until }}{% else %}· срок неизвестен{% endif %}
+                {% if deal.terms %}<p>{{ deal.terms }}</p>{% endif %}
+            </li>
+        {% empty %}<li>В поездке пока нет акций.</li>{% endfor %}
+    </ul>
+</section>
+{% endblock %}

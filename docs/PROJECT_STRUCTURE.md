@@ -30,6 +30,11 @@
 | `accommodations/forms.py`, `accommodations/urls.py`, `accommodations/services.py` | Формы загрузки и координат, маршруты, запись предложений и снимков подбора |
 | `accommodations/migrations/0001_initial.py` | Первая схема хранения предложений, запусков и плана |
 | `accommodations/templates/accommodations/` | Список жилья, импорт, результаты и подтверждение координат |
+| `providers/overpass.py`, `providers/heigit.py` | Импорт мест из Overpass, геокодирование и маршрутизация через HeiGIT |
+| `itineraries/models.py`, `itineraries/migrations/` | Точки маршрута, места, акции и план дня, миграция схемы |
+| `itineraries/forms.py`, `itineraries/views.py`, `itineraries/urls.py` | Проверяемые формы и маршруты для просмотра и редактирования |
+| `itineraries/services.py`, `itineraries/scheduling.py` | Проверка интервалов, подготовка координат и распределение посещений |
+| `itineraries/tests.py`, `itineraries/static/itineraries/map.js`, `itineraries/templates/itineraries/` | Тесты, карта Leaflet и HTML страниц |
 | `.env.example` | Список переменных конфигурации с пустыми значениями |
 | `.gitignore` | Исключения Git для локального окружения, секретов и файлов сборки |
 | `venv/`, `.idea/` | Локальные файлы интерпретатора и PyCharm |

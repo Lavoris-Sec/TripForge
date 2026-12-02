@@ -1,0 +1,44 @@
+{% extends "itineraries/map_base.html" %}
+{% block title %}{{ day.date }} — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>{{ day.date }}</h1>
+    <p><a href="{% url 'itineraries:itinerary' trip.pk %}">План по дням</a></p>
+    <p>{{ day.start_time|time:"H:i" }}–{{ day.end_time|time:"H:i" }}
+        {% if day.budget != None %}· бюджет {{ day.budget }} BYN{% endif %}</p>
+    {% if day.date < trip.start_date or day.date > trip.end_date %}<p>Этот день вне новых дат поездки.</p>{% endif %}
+    {% if organizer %}<p><a href="{% url 'itineraries:day_edit' trip.pk day.pk %}">Изменить день</a></p>{% endif %}
+    <ul>
+        {% for stop in stops %}
+            <li>{{ stop.start_time|time:"H:i" }} · {{ stop.place.name }} · {{ stop.minutes }} мин
+                {% if not stop.place.open_from %}· часы неизвестны{% endif %}
+                {% if stop.place.cost == None %}· стоимость неизвестна{% endif %}
+                {% if organizer and trip.start_date <= day.date and day.date <= trip.end_date %}
+                    <a href="{% url 'itineraries:stop_edit' trip.pk day.pk stop.pk %}">Изменить</a>
+                    <form method="post" action="{% url 'itineraries:stop_remove' trip.pk day.pk stop.pk %}">
+                        {% csrf_token %}
+                        <button class="link-button" type="submit">Убрать посещение</button>
+                    </form>
+                {% endif %}
+            </li>
+        {% empty %}<li>В этот день пока нет посещений.</li>{% endfor %}
+    </ul>
+    {% if organizer and trip.start_date <= day.date and day.date <= trip.end_date %}
+        <div class="nav-links">
+            <a href="{% url 'itineraries:stop_create' trip.pk day.pk %}">Добавить посещение</a>
+            <form method="post" action="{% url 'itineraries:fill_day' trip.pk day.pk %}">
+                {% csrf_token %}
+                <button type="submit">Заполнить свободное время</button>
+            </form>
+        </div>
+    {% endif %}
+    <h2>Пешеходный маршрут</h2>
+    {% include "itineraries/map.html" %}
+    {% if organizer and can_route and trip.start_date <= day.date and day.date <= trip.end_date %}
+        <form method="post" action="{% url 'itineraries:day_recalculate' trip.pk day.pk %}">
+            {% csrf_token %}
+            <button type="submit">Рассчитать через HeiGIT</button>
+        </form>
+    {% endif %}
+</section>
+{% endblock %}

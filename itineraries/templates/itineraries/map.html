@@ -1,0 +1,16 @@
+{% if map_data.markers %}
+    {{ map_data|json_script:"trip-map-data" }}
+    <div id="trip-map" class="trip-map" aria-label="Карта с точками поездки"></div>
+    <p id="trip-map-error" hidden>Карта недоступна. Список точек доступен ниже.</p>
+    <ul>
+        {% for marker in map_data.markers %}<li>{{ marker.name }} · {{ marker.point.1 }}, {{ marker.point.0 }}</li>{% endfor %}
+    </ul>
+    <noscript><p>Для интерактивной карты требуется JavaScript.</p></noscript>
+{% else %}
+    <p>Добавьте координаты, чтобы увидеть точки на карте.</p>
+{% endif %}
+{% if route %}
+    <p>Маршрут HeiGIT · {{ route.meters }} м · {{ route.seconds }} сек.</p>
+{% else %}
+    <p>Данные маршрута и времени отсутствуют.</p>
+{% endif %}

@@ -14,6 +14,9 @@
     </dl>
     <p class="nav-links">
         <a href="{% url 'accommodations:housing' trip.pk %}">Жильё</a>
+        <a href="{% url 'itineraries:journey' trip.pk %}">Маршрут</a>
+        <a href="{% url 'itineraries:activities' trip.pk %}">Места и скидки</a>
+        <a href="{% url 'itineraries:itinerary' trip.pk %}">План по дням</a>
         <a href="{% url 'trips:preference' trip.pk %}">Мои предпочтения</a>
     </p>
     {% if organizer %}
