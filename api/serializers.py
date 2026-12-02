@@ -40,7 +40,10 @@ class AccommodationPlanSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AccommodationPlan
-        fields = ("total", "demo", "diameter_m", "estimated_price", "verified_availability", "saved_at", "items")
+        fields = (
+            "total", "demo", "diameter_m", "walking_max_m", "estimated_price",
+            "verified_availability", "saved_at", "items",
+        )
 
 
 class PlaceSerializer(serializers.ModelSerializer):

@@ -26,12 +26,26 @@ if not SECRET_KEY:
 DEBUG = os.environ.get('DJANGO_DEBUG') == '1'
 ALLOWED_HOSTS = [
     host.strip()
-    for host in os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1,[::1]').split(',')
+    for host in (os.environ.get('DJANGO_ALLOWED_HOSTS') or 'localhost,127.0.0.1,[::1]').split(',')
     if host.strip()
+]
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip() for origin in os.environ.get('DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',') if origin.strip()
 ]
 SECURE_SSL_REDIRECT = not DEBUG
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
+try:
+    SECURE_HSTS_SECONDS = int(os.environ.get('DJANGO_HSTS_SECONDS') or '0')
+except ValueError as error:
+    raise ImproperlyConfigured('DJANGO_HSTS_SECONDS must be a nonnegative integer.') from error
+if SECURE_HSTS_SECONDS < 0:
+    raise ImproperlyConfigured('DJANGO_HSTS_SECONDS must be a nonnegative integer.')
+SECURE_HSTS_INCLUDE_SUBDOMAINS = os.environ.get('DJANGO_HSTS_INCLUDE_SUBDOMAINS') == '1'
+SECURE_HSTS_PRELOAD = os.environ.get('DJANGO_HSTS_PRELOAD') == '1'
+if os.environ.get('DJANGO_TRUST_PROXY_SSL_HEADER') == '1':
+    # Enable only behind a proxy that replaces client-supplied forwarding headers.
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 HEIGIT_API_KEY = os.environ.get('HEIGIT_API_KEY', '').strip()
 TRIPFORGE_OVERPASS_ENABLED = os.environ.get('TRIPFORGE_OVERPASS_ENABLED') == '1'
 TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
@@ -74,6 +88,7 @@ REST_FRAMEWORK = {
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -113,6 +128,24 @@ DATABASES = {
         'OPTIONS': {'transaction_mode': 'IMMEDIATE'},
     }
 }
+DB_ENGINE = os.environ.get('TRIPFORGE_DB_ENGINE') or 'sqlite'
+if DB_ENGINE == 'postgresql':
+    db_name = os.environ.get('POSTGRES_DB', '').strip()
+    db_user = os.environ.get('POSTGRES_USER', '').strip()
+    db_password = os.environ.get('POSTGRES_PASSWORD', '')
+    if not all((db_name, db_user, db_password)):
+        raise ImproperlyConfigured('PostgreSQL requires POSTGRES_DB, POSTGRES_USER and POSTGRES_PASSWORD.')
+    DATABASES['default'] = {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': db_name,
+        'USER': db_user,
+        'PASSWORD': db_password,
+        'HOST': os.environ.get('POSTGRES_HOST') or 'localhost',
+        'PORT': os.environ.get('POSTGRES_PORT') or '5432',
+        'OPTIONS': {'connect_timeout': 5},
+    }
+elif DB_ENGINE != 'sqlite':
+    raise ImproperlyConfigured('TRIPFORGE_DB_ENGINE must be sqlite or postgresql.')
 
 
 # Password validation
@@ -156,6 +189,10 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage'},
+}
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field

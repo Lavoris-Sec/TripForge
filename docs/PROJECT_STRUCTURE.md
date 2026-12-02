@@ -27,12 +27,12 @@
 | `providers/contracts.py`, `providers/search.py` | Модели обмена между адаптерами, поиск, кеш и резервный запрос |
 | `providers/imports.py`, `providers/__main__.py` | Проверка ручного импорта и вход в Search Lab через `python -m providers` |
 | `providers/fixtures/housing_demo.csv`, `providers/tests.py` | Демонстрационные предложения и тесты Search Lab |
-| `providers/heigit.py` | HTTPS-клиент для геокодирования с ограничениями ответа и кешем |
+| `providers/http.py`, `providers/heigit.py` | HTTPX-транспорт, геокодирование и маршрутизация через HeiGIT |
 | `accommodations/engine.py` | Чистый алгоритм расчёта и сравнения комбинаций |
 | `accommodations/forms.py`, `accommodations/urls.py`, `accommodations/services.py` | Формы загрузки и координат, маршруты, запись предложений и снимков подбора |
 | `accommodations/migrations/0001_initial.py` | Первая схема хранения предложений, запусков и плана |
 | `accommodations/templates/accommodations/` | Список жилья, импорт, результаты и подтверждение координат |
-| `providers/overpass.py`, `providers/heigit.py` | Импорт мест из Overpass, геокодирование и маршрутизация через HeiGIT |
+| `providers/overpass.py` | Импорт мест из Overpass |
 | `itineraries/models.py`, `itineraries/migrations/` | Точки маршрута, места, акции и план дня, миграция схемы |
 | `itineraries/forms.py`, `itineraries/views.py`, `itineraries/urls.py` | Проверяемые формы и маршруты для просмотра и редактирования |
 | `itineraries/services.py`, `itineraries/scheduling.py` | Проверка интервалов, подготовка координат и распределение посещений |
@@ -46,6 +46,8 @@
 | `telegram_bot/bot.py`, `telegram_bot/commands.py`, `telegram_bot/delivery.py` | Обработчики Aiogram, общие операции Django, очередь отправки |
 | `telegram_bot/views.py`, `telegram_bot/urls.py`, `telegram_bot/templates/` | Страница привязки и POST-операции профиля |
 | `telegram_bot/management/commands/run_tripforge_bot.py`, `telegram_bot/tests.py` | Запуск отдельного процесса и тесты |
+| `Dockerfile`, `compose.yaml`, `.dockerignore` | Образ приложения, локальный запуск с PostgreSQL и исключения из контекста сборки |
+| `.github/workflows/test.yml` | CI для Windows и Linux с тестами SQLite, PostgreSQL и проверкой образа |
 | `.env.example` | Список переменных конфигурации с пустыми значениями |
 | `.gitignore` | Исключения Git для локального окружения, секретов и файлов сборки |
 | `venv/`, `.idea/` | Локальные файлы интерпретатора и PyCharm |

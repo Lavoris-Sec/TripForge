@@ -1,13 +1,10 @@
 """Fetch a limited set of public nearby sights via the documented Overpass API."""
 
-import json
-from urllib.parse import urlencode
-from urllib.request import Request, build_opener
-
 from django.conf import settings
 from django.core.cache import cache
 
-from .heigit import MAX_RESPONSE_BYTES, NoRedirect, RoutingUnavailable, validate_coordinate
+from .heigit import RoutingUnavailable, validate_coordinate
+from .http import ProviderResponseError, fetch_json
 
 ENDPOINT = "https://overpass-api.de/api/interpreter"
 
@@ -27,18 +24,12 @@ def nearby_sights(longitude, latitude):
         f'[out:json][timeout:8];nwr(around:3000,{latitude:.4f},{longitude:.4f})'
         '["tourism"~"^(attraction|museum|gallery|viewpoint|artwork)$"]["name"];out center 30;'
     )
-    request = Request(ENDPOINT, data=urlencode({"data": query}).encode("ascii"), headers={
-        "User-Agent": "TripForge/2.0", "Content-Type": "application/x-www-form-urlencoded",
-    })
     try:
-        with build_opener(NoRedirect()).open(request, timeout=10) as response:
-            data = response.read(MAX_RESPONSE_BYTES + 1)
-        if len(data) > MAX_RESPONSE_BYTES:
-            raise ValueError
-        elements = json.loads(data)["elements"]
+        response = fetch_json("POST", ENDPOINT, timeout=10, form={"data": query}, headers={"User-Agent": "TripForge/2.0"})
+        elements = response["elements"]
         if not isinstance(elements, list):
             raise ValueError
-    except (OSError, KeyError, TypeError, ValueError, RecursionError):
+    except (KeyError, TypeError, ValueError, ProviderResponseError):
         raise RoutingUnavailable("OpenStreetMap временно не вернул достопримечательности.") from None
 
     sights = []

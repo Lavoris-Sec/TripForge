@@ -65,6 +65,7 @@ class AccommodationPlan(models.Model):
     selected_index = models.PositiveSmallIntegerField()
     total = models.DecimalField(max_digits=10, decimal_places=2)
     diameter_m = models.PositiveIntegerField()
+    walking_max_m = models.PositiveIntegerField(null=True, blank=True)
     demo = models.BooleanField(default=False)
     estimated_price = models.BooleanField()
     verified_availability = models.BooleanField()

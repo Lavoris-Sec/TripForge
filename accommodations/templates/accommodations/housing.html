@@ -9,6 +9,11 @@
         {% if plan.demo %}<p>Демонстрационные данные</p>{% endif %}
         {% if stale_plan %}<p>Параметры поездки изменились. Выполните новый подбор.</p>{% endif %}
         <p>{{ plan.total }} BYN{% if plan.estimated_price %}, предварительная стоимость{% endif %}</p>
+        {% if plan.diameter_m %}<p>Между объектами — до {{ plan.diameter_m }} м по прямой.</p>{% endif %}
+        {% if plan.walking_max_m != None %}
+            <p>Пешком между объектами — до {{ plan.walking_max_m }} м по данным HeiGIT.
+                {% if plan.walking_max_m > trip.max_distance_m %}Это больше заданного предела.{% endif %}</p>
+        {% endif %}
         {% if not plan.verified_availability %}<p>Доступность требует проверки у источника.</p>{% endif %}
         <ul>
             {% for item in plan.items.all %}
@@ -16,6 +21,12 @@
                     · {{ item.guests }} чел. · {{ item.cost }} BYN</li>
             {% endfor %}
         </ul>
+        {% if organizer and can_walk %}
+            <form method="post" data-pending action="{% url 'accommodations:walking' trip.pk %}">
+                {% csrf_token %}
+                <button type="submit">Проверить расстояния пешком</button>
+            </form>
+        {% endif %}
     {% endif %}
     {% if organizer %}
         <h2>Подбор жилья</h2>

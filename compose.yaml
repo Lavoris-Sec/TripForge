@@ -1,0 +1,72 @@
+x-tripforge-environment: &app-environment
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set DJANGO_SECRET_KEY in .env}
+  DJANGO_DEBUG: ${DJANGO_DEBUG:-1}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}
+  DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-}
+  DJANGO_HSTS_SECONDS: ${DJANGO_HSTS_SECONDS:-0}
+  DJANGO_HSTS_INCLUDE_SUBDOMAINS: ${DJANGO_HSTS_INCLUDE_SUBDOMAINS:-0}
+  DJANGO_HSTS_PRELOAD: ${DJANGO_HSTS_PRELOAD:-0}
+  DJANGO_TRUST_PROXY_SSL_HEADER: ${DJANGO_TRUST_PROXY_SSL_HEADER:-0}
+  TRIPFORGE_DB_ENGINE: postgresql
+  POSTGRES_DB: ${POSTGRES_DB:-tripforge}
+  POSTGRES_USER: ${POSTGRES_USER:-tripforge}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+  POSTGRES_HOST: db
+  POSTGRES_PORT: "5432"
+  HEIGIT_API_KEY: ${HEIGIT_API_KEY:-}
+  TRIPFORGE_OVERPASS_ENABLED: ${TRIPFORGE_OVERPASS_ENABLED:-0}
+  TRIPFORGE_MAX_LODGINGS: ${TRIPFORGE_MAX_LODGINGS:-3}
+  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+
+services:
+  db:
+    image: postgres:17.12-bookworm
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tripforge}
+      POSTGRES_USER: ${POSTGRES_USER:-tripforge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  web:
+    image: tripforge:local
+    build: .
+    environment: *app-environment
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${TRIPFORGE_PORT:-8000}:8000"
+    command:
+      - /bin/sh
+      - -c
+      - |
+        python manage.py migrate --noinput &&
+        python manage.py collectstatic --noinput &&
+        exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=2).close()"
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  telegram:
+    image: tripforge:local
+    profiles: ["telegram"]
+    environment: *app-environment
+    depends_on:
+      web:
+        condition: service_healthy
+    command: ["python", "manage.py", "run_tripforge_bot"]
+
+volumes:
+  pgdata:

@@ -1,46 +1,33 @@
 """Use fixed HeiGIT endpoints and keep API keys in request headers."""
 
 import hashlib
-import json
-from math import isfinite
-from urllib.error import URLError
-from urllib.parse import urlencode
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from math import ceil, isfinite
 
 from django.conf import settings
 from django.core.cache import cache
 
+from .http import ProviderResponseError, fetch_json
+
 API_ROOT = "https://api.heigit.org"
-MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
 
 class RoutingUnavailable(Exception):
     """A provider is disabled, unavailable or returned an unusable result."""
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, request, fp, code, message, headers, new_url):
-        return None
-
-
 def _request_data(path, *, query=None, payload=None):
     if not settings.HEIGIT_API_KEY:
         raise RoutingUnavailable("Геосервисы отключены. Ключ HeiGIT не настроен.")
-    url = API_ROOT + path
-    if query:
-        url += "?" + urlencode(query)
-    body = json.dumps(payload).encode("utf-8") if payload is not None else None
-    request = Request(url, data=body, headers={
+    headers = {
         "Authorization": settings.HEIGIT_API_KEY, "Accept": "application/json, application/geo+json",
-        "Content-Type": "application/json", "User-Agent": "TripForge/2.0",
-    })
+        "User-Agent": "TripForge/2.0",
+    }
     try:
-        with build_opener(NoRedirect()).open(request, timeout=4) as response:
-            data = response.read(MAX_RESPONSE_BYTES + 1)
-        if len(data) > MAX_RESPONSE_BYTES:
-            raise ValueError
-        return json.loads(data)
-    except (OSError, URLError, ValueError, RecursionError):
+        return fetch_json(
+            "GET" if payload is None else "POST", API_ROOT + path, timeout=4,
+            params=query, headers=headers, payload=payload,
+        )
+    except ProviderResponseError:
         raise RoutingUnavailable("Геосервис временно недоступен.") from None
 
 
@@ -100,3 +87,27 @@ def directions(profile, points):
         return {"points": route, "meters": round(distance), "seconds": round(duration), "profile": profile}
     except (IndexError, KeyError, TypeError, ValueError, OverflowError):
         raise RoutingUnavailable("Геосервис не вернул маршрут с расстоянием и временем.") from None
+
+
+def walking_diameter(points):
+    """Return the largest directed walking distance across every pair, in metres."""
+    try:
+        if not 2 <= len(points) <= 6:
+            raise ValueError
+        coordinates = [validate_coordinate(point) for point in points]
+    except (TypeError, ValueError):
+        raise RoutingUnavailable("Для пешеходных расстояний нужны координаты всех объектов.") from None
+    data = _request_data("/openrouteservice/v2/matrix/foot-walking", payload={
+        "locations": coordinates, "metrics": ["distance"], "units": "m",
+    })
+    try:
+        table = data["distances"]
+        size = len(points)
+        if len(table) != size or any(len(row) != size for row in table):
+            raise ValueError
+        distances = [float(table[i][j]) for i in range(size) for j in range(size) if i != j]
+        if any(not isfinite(value) or value < 0 for value in distances):
+            raise ValueError
+        return ceil(max(distances))
+    except (IndexError, KeyError, TypeError, ValueError, OverflowError):
+        raise RoutingUnavailable("Геосервис не вернул пешеходные расстояния для всех пар.") from None

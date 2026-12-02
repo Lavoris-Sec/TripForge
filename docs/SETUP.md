@@ -51,3 +51,20 @@ $env:DJANGO_DEBUG = '1'
 ```
 
 Запускайте один процесс бота. На сайте откройте «Профиль» → «Привязка Telegram», получите код и выполните `/link` в личном чате. Настоящий токен храните только в локальной конфигурации запуска, переменной процесса или менеджере секретов.
+
+## Docker Compose и PostgreSQL
+
+Для контейнерного запуска установите Docker с Compose и активным движком Linux-контейнеров. Compose читает локальный `.env`. Если этого файла нет, скопируйте `.env.example` и заполните `DJANGO_SECRET_KEY` и `POSTGRES_PASSWORD` случайными значениями. Ключ Django можно получить через `get_random_secret_key()`. Для примера ниже используются стандартные локальные имена базы и пользователя `tripforge`.
+
+```powershell
+docker compose config --quiet
+docker compose up --build -d
+docker compose ps
+docker compose exec web python manage.py createsuperuser
+```
+
+Сайт доступен по `http://127.0.0.1:8000/`. Compose применяет миграции и собирает статику перед запуском. PostgreSQL хранит данные в томе `pgdata`. Для бота с заполненным токеном используйте `docker compose --profile telegram up --build -d`. Контейнерный профиль предназначен для локального запуска и по умолчанию слушает loopback.
+
+При запуске вне Compose задайте `TRIPFORGE_DB_ENGINE=postgresql` и переменные `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, при необходимости `POSTGRES_HOST` и `POSTGRES_PORT`. Пустой `TRIPFORGE_DB_ENGINE` выбирает SQLite.
+
+Для HTTPS-развёртывания задайте `DJANGO_DEBUG=0`, допустимые хосты, TLS и срок HSTS. Если обратный прокси перезаписывает `X-Forwarded-Proto`, можно включить `DJANGO_TRUST_PROXY_SSL_HEADER=1`. Ключи `DJANGO_HSTS_INCLUDE_SUBDOMAINS` и `DJANGO_HSTS_PRELOAD` включаются только после подготовки домена и поддоменов. Перед запуском прогоните `manage.py check --deploy` с параметрами целевой среды.

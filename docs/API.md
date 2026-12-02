@@ -28,6 +28,8 @@ CSV использует заголовки и запятую как разде�
 
 Геокодирование использует `GET /pelias/v1/search` на `https://api.heigit.org` с `Authorization`, текстом города и адреса, ограничением по Беларуси и одним результатом. Ответ кешируется на 600 секунд. Предлагаемые координаты пользователь проверяет и сохраняет отдельной формой. Проверка с ключом ещё не проводилась. [Официальное объявление о домене API](https://ask.openrouteservice.org/t/deprecating-api-openrouteservice-org-in-favour-of-api-heigit-org/7912).
 
+Организатор может запустить POST `/trips/<id>/housing/walking/` для сохранённого плана с 2–6 объектами. Запрос отправляется на `/openrouteservice/v2/matrix/foot-walking`. `walking_max_m` сохраняет максимум пешеходных расстояний по обеим ориентациям каждой пары. Расчёт требует координат всех объектов из снимка. [OpenRouteService Matrix](https://giscience.github.io/openrouteservice/api-reference/endpoints/matrix/).
+
 ## Маршруты и места
 
 HTML-маршруты `/trips/<id>/route/`, `/trips/<id>/activities/` и `/trips/<id>/itinerary/` доступны участникам. Организатор меняет данные и запускает пересчёт через отдельные формы. Маршрут использует `POST /openrouteservice/v2/directions/<profile>/geojson` на HeiGIT с профилями `driving-car`, `cycling-regular` и `foot-walking`. Для поезда и автобуса сохраняются вручную указанные времена и ссылка. Страница карты показывает точки при отсутствии полилинии от поставщика.

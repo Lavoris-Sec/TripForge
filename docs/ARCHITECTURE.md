@@ -42,7 +42,7 @@ flowchart LR
     Bot --> ORM
     Form --> ORM
     Admin --> ORM["Django ORM"]
-    ORM --> SQLite[("SQLite")]
+    ORM --> Database[("SQLite или PostgreSQL")]
     CLI["Search Lab CLI"] --> Import["Импорт CSV / JSON"]
     CLI --> Query["Резервный поисковый запрос"]
     Import --> Contract["Нормализованное предложение"]
@@ -62,3 +62,5 @@ flowchart LR
 | `telegram_bot` | Привязка Telegram, команды и доставка уведомлений |
 
 Форма регистрации проверяет имя и пароль, сохраняет пользователя и перенаправляет браузер на страницу входа. Это шаблон Post/Redirect/Get. Обновление страницы после успешной операции повторяет GET.
+
+В локальном Compose Gunicorn обрабатывает запросы Django, WhiteNoise отдаёт собранные статические файлы, PostgreSQL хранит данные. Aiogram работает отдельным процессом и использует ту же базу. В разработке `runserver` и SQLite позволяют обойтись одним процессом.

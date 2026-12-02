@@ -13,7 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from providers.contracts import Availability, SearchCriteria
-from providers.heigit import RoutingUnavailable, geocode
+from providers.heigit import RoutingUnavailable, geocode, walking_diameter
 from providers.imports import import_listings
 from trips.models import BudgetMode, Transport, Trip, TripMember, TripRole
 
@@ -92,10 +92,10 @@ class EngineTests(UnitTest):
 class GeocodingTests(UnitTest):
     @override_settings(HEIGIT_API_KEY="")
     def test_missing_key_fails_before_network(self):
-        with patch("providers.heigit.build_opener") as opener:
+        with patch("providers.heigit.fetch_json") as fetch:
             with self.assertRaises(RoutingUnavailable):
                 geocode("Минск")
-        opener.assert_not_called()
+        fetch.assert_not_called()
 
     @override_settings(HEIGIT_API_KEY="test-value")
     def test_geocoding_caches_validated_coordinates(self):
@@ -111,6 +111,14 @@ class GeocodingTests(UnitTest):
         fetch.assert_called_once_with(
             "/pelias/v1/search", query={"text": "Минск", "boundary.country": "BY", "size": 1},
         )
+
+    def test_walking_diameter_checks_both_directions(self):
+        points = [(27.56, 53.9), (27.562, 53.902)]
+        with patch("providers.heigit._request_data", return_value={"distances": [[0, 318], [345.3, 0]]}):
+            self.assertEqual(walking_diameter(points), 346)
+        with patch("providers.heigit._request_data", return_value={"distances": [[0, None], [345, 0]]}):
+            with self.assertRaises(RoutingUnavailable):
+                walking_diameter(points)
 
 
 @override_settings(SECURE_SSL_REDIRECT=False)
@@ -174,3 +182,20 @@ class HousingFlowTests(TestCase):
         Trip.objects.filter(pk=self.trip.pk).update(planned_guests=6)
         self.assertEqual(self.client.post(self.url("save", run.pk, 0)).status_code, 404)
         self.assertFalse(AccommodationPlan.objects.exists())
+
+    def test_walking_result_is_separate_from_haversine_and_available_to_members(self):
+        self.client.force_login(self.organizer)
+        source = DEMO.read_bytes().replace(b"\ndemo,", b"\nmanual,")
+        upload = SimpleUploadedFile("housing.csv", source, content_type="text/csv")
+        self.client.post(self.url("import"), {"file": upload})
+        self.client.post(self.url("search"))
+        run = SearchRun.objects.get()
+        self.assertRedirects(self.client.post(self.url("save", run.pk, 0)), self.url("housing"))
+        with patch("accommodations.views.walking_diameter", return_value=350):
+            self.assertRedirects(self.client.post(self.url("walking")), self.url("housing"))
+        plan = AccommodationPlan.objects.get()
+        self.assertLess(plan.diameter_m, 300)
+        self.assertEqual(plan.walking_max_m, 350)
+        self.client.force_login(self.member)
+        self.assertContains(self.client.get(self.url("housing")), "Пешком между объектами")
+        self.assertEqual(self.client.post(self.url("walking")).status_code, 404)

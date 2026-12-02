@@ -7,8 +7,11 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
+
 from .contracts import Availability, Provenance, SearchCriteria, SearchResult
 from .imports import import_listings, public_url
+from .http import ProviderResponseError, fetch_json
 from .search import ProviderUnavailable, SearchService, build_search_query
 
 DEMO = Path(__file__).parent / "fixtures" / "housing_demo.csv"
@@ -128,3 +131,25 @@ class SearchTests(TestCase):
         self.assertFalse(service.search(self.criteria).complete)
         self.assertFalse(service.search(self.criteria).complete)
         self.assertEqual(adapter.search.call_count, 2)
+
+
+class TransportTests(TestCase):
+    def test_redirect_is_rejected_without_second_request(self):
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            return httpx.Response(302, headers={"Location": "https://example.net/"})
+
+        transport = httpx.MockTransport(respond)
+        with patch("providers.http.httpx.HTTPTransport", return_value=transport):
+            with self.assertRaises(ProviderResponseError) as rejected:
+                fetch_json("GET", "https://example.org/", timeout=1)
+        self.assertEqual(rejected.exception.status, 302)
+        self.assertEqual(len(requests), 1)
+
+    def test_oversized_reply_is_rejected(self):
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, content=b" " * 10))
+        with patch("providers.http.httpx.HTTPTransport", return_value=transport), patch("providers.http.MAX_RESPONSE_BYTES", 8):
+            with self.assertRaises(ProviderResponseError):
+                fetch_json("GET", "https://example.org/", timeout=1)

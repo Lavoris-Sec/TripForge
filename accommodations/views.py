@@ -8,7 +8,7 @@ from django.views.decorators.http import require_POST, require_safe
 from django.views.generic import FormView
 
 from providers.contracts import SearchCriteria
-from providers.heigit import RoutingUnavailable, geocode
+from providers.heigit import RoutingUnavailable, geocode, walking_diameter
 from providers.search import build_search_query
 from trips.models import TripRole
 from trips.services import trip_membership
@@ -30,10 +30,12 @@ def housing(request, trip_id):
     criteria = SearchCriteria(trip.destination, trip.start_date, trip.end_date, trip.planned_guests)
     query, google_url = build_search_query(criteria)
     offers = Paginator(trip.source_listings.order_by("-fetched_at", "pk"), 25).get_page(request.GET.get("page"))
+    stale = plan is not None and plan.run.criteria != services.criteria_snapshot(trip)
     return render(request, "accommodations/housing.html", {
         "trip": trip, "organizer": membership.role == TripRole.ORGANIZER,
         "offers": offers, "search_form": HousingSearchForm(), "query": query, "google_url": google_url,
-        "plan": plan, "stale_plan": plan is not None and plan.run.criteria != services.criteria_snapshot(trip),
+        "plan": plan, "stale_plan": stale,
+        "can_walk": plan is not None and not plan.demo and not stale and bool(services.walking_points(plan)),
         "last_run": trip.housing_searches.order_by("-pk").first(),
     })
 
@@ -97,6 +99,24 @@ def results(request, trip_id, run_id):
 def save(request, trip_id, run_id, index):
     services.save_plan(request.user, trip_id, run_id, index)
     messages.success(request, "План жилья сохранён.")
+    return redirect("accommodations:housing", trip_id=trip_id)
+
+
+@login_required
+@require_POST
+def calculate_walking(request, trip_id):
+    trip = trip_membership(request.user, trip_id, organizer=True).trip
+    plan = get_object_or_404(AccommodationPlan.objects.select_related("run"), trip=trip, demo=False)
+    if plan.run.criteria != services.criteria_snapshot(trip):
+        messages.warning(request, "Параметры изменились. Выполните новый подбор.")
+    else:
+        try:
+            distance = walking_diameter(services.walking_points(plan))
+        except RoutingUnavailable as error:
+            messages.warning(request, str(error))
+        else:
+            if not services.store_walking_distance(request.user, trip_id, plan.pk, plan.saved_at, distance):
+                messages.warning(request, "План изменился. Запустите расчёт ещё раз.")
     return redirect("accommodations:housing", trip_id=trip_id)
 
 

@@ -4,6 +4,8 @@
 
 Для локального запуска используйте Python 3.11.9, Django 5.2.20 и существующий `venv`. Команды PowerShell и настройка PyCharm описаны в [docs/SETUP.md](docs/SETUP.md).
 
+Для показа без ключей войдите на сайт и выберите «Мои поездки» → «Открыть демопоездку». Для PostgreSQL и контейнеров см. [запуск через Docker Compose](docs/SETUP.md#docker-compose-и-postgresql).
+
 - [Техническое задание](PROJECT_SPEC.md) и [порядок реализации](ROADMAP.md)
 - [Архитектура](docs/ARCHITECTURE.md) и [структура файлов](docs/PROJECT_STRUCTURE.md)
 - [Модели данных](docs/DATABASE.md), [алгоритмы](docs/ALGORITHMS.md) и [API](docs/API.md)

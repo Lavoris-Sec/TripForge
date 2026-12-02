@@ -79,6 +79,8 @@ def _plan_data(plan):
                 "fees": str(item.fees) if item.fees is not None else None,
                 "price_from": item.price_from, "provenance": item.provenance,
                 "fetched_at": item.fetched_at.isoformat(),
+                "latitude": str(item.latitude) if item.latitude is not None else None,
+                "longitude": str(item.longitude) if item.longitude is not None else None,
             }
             for item, guests, cost in zip(plan.listings, plan.assigned, plan.costs, strict=True)
         ],
@@ -129,6 +131,7 @@ def save_plan(user, trip_id, run_id, index):
             "run": run, "selected_index": index, "total": snapshot["total"], "demo": run.demo,
             "diameter_m": snapshot["diameter_m"], "estimated_price": snapshot["estimated_price"],
             "verified_availability": snapshot["verified_availability"],
+            "walking_max_m": None,
         },
     )
     plan.items.all().delete()
@@ -138,3 +141,23 @@ def save_plan(user, trip_id, run_id, index):
     )
     notify_trip(trip, "План жилья обновлён.", actor=user)
     return plan
+
+
+def walking_points(plan):
+    items = list(plan.items.order_by("pk"))
+    if len(items) < 2 or any(
+        item.snapshot.get("latitude") is None or item.snapshot.get("longitude") is None for item in items
+    ):
+        return []
+    return [[float(item.snapshot["longitude"]), float(item.snapshot["latitude"])] for item in items]
+
+
+@transaction.atomic
+def store_walking_distance(user, trip_id, plan_id, saved_at, distance):
+    trip = lock_trip_for(user, trip_id, organizer=True).trip
+    plan = AccommodationPlan.objects.filter(trip=trip, pk=plan_id, saved_at=saved_at).select_related("run").first()
+    if plan is None or plan.run.criteria != criteria_snapshot(trip):
+        return False
+    plan.walking_max_m = distance
+    plan.save(update_fields=["walking_max_m"])
+    return True
