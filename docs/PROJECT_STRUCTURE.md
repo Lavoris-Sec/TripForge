@@ -13,6 +13,9 @@
 | `__init__.py` | Объявляет каталог пакетом Python |
 | `main.py` | Исходный пустой файл, сохранённый из локального проекта |
 | `requirements.txt` | Закреплённые версии зависимостей Python |
+| `providers/contracts.py`, `providers/search.py` | Модели обмена между адаптерами, поиск, кеш и резервный запрос |
+| `providers/imports.py`, `providers/__main__.py` | Проверка ручного импорта и вход в Search Lab через `python -m providers` |
+| `providers/fixtures/housing_demo.csv`, `providers/tests.py` | Демонстрационные предложения и тесты Search Lab |
 | `.env.example` | Список переменных конфигурации с пустыми значениями |
 | `.gitignore` | Исключения Git для локального окружения, секретов и файлов сборки |
 | `venv/`, `.idea/` | Локальные файлы интерпретатора и PyCharm |

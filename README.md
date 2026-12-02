@@ -8,3 +8,4 @@
 - [Архитектура](docs/ARCHITECTURE.md) и [структура файлов](docs/PROJECT_STRUCTURE.md)
 - [Модели данных](docs/DATABASE.md), [алгоритмы](docs/ALGORITHMS.md) и [API](docs/API.md)
 - [Безопасность](docs/SECURITY.md), [проверки](docs/TESTING.md) и [материалы для защиты](docs/DEFENSE.md)
+- [Источники Search Lab и статусы интеграций](docs/SOURCES.md)
