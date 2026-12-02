@@ -1,0 +1,90 @@
+"""Telegram command operations share Django's membership and ledger rules."""
+
+import re
+from decimal import Decimal
+
+from django.db import close_old_connections, transaction
+from django.utils import timezone
+
+from accommodations.models import AccommodationPlan
+from accommodations.services import criteria_snapshot
+from collaboration.calculations import equal_shares
+from collaboration.models import Category
+from collaboration.services import cast_vote, is_open, record_expense
+from trips.services import lock_trip_for, memberships_for, trip_membership
+
+from .models import TelegramLink
+
+MONEY = re.compile(r"[0-9]{1,8}(?:[.,][0-9]{1,2})?")
+
+
+def db_call(operation, *args):
+    close_old_connections()
+    try:
+        return operation(*args)
+    finally:
+        close_old_connections()
+
+
+def _linked_user(telegram_id):
+    link = TelegramLink.objects.select_related("user").filter(telegram_id=telegram_id, user__is_active=True).first()
+    if link is None:
+        raise ValueError("Сначала привяжите Telegram в профиле TripForge.")
+    return link.user
+
+
+def trips(telegram_id):
+    user = _linked_user(telegram_id)
+    memberships = memberships_for(user).select_related("trip").order_by("-trip__start_date", "-trip_id")[:20]
+    return "\n".join(f"{row.trip_id} · {row.trip.title}" for row in memberships) or "У вас пока нет поездок."
+
+
+def plan(telegram_id, trip_id):
+    membership = trip_membership(_linked_user(telegram_id), trip_id)
+    trip = membership.trip
+    header = f"{trip.title}\n{trip.origin} → {trip.destination}\n{trip.start_date:%d.%m.%Y} — {trip.end_date:%d.%m.%Y}"
+    housing = AccommodationPlan.objects.filter(trip=trip).select_related("run").first()
+    lines = [header]
+    if housing:
+        label = "Демо. " if housing.demo else ""
+        status = " · параметры изменились" if housing.run.criteria != criteria_snapshot(trip) else ""
+        if housing.estimated_price:
+            status += " · предварительная цена"
+        lines.append(f"{label}Жильё: {housing.total} BYN{status}")
+    for day in trip.itinerary_days.prefetch_related("stops__place")[:7]:
+        stops = list(day.stops.all()[:5])
+        labels = [f"{stop.start_time:%H:%M} {stop.place.name}" for stop in stops]
+        lines.append(f"{day.date:%d.%m.%Y}: {', '.join(labels) or 'посещений пока нет'}")
+    return "\n".join(lines)
+
+
+def polls(telegram_id, trip_id):
+    trip = trip_membership(_linked_user(telegram_id), trip_id).trip
+    current = trip.polls.filter(closed_at__isnull=True, ends_at__gt=timezone.now()).prefetch_related("options")[:5]
+    rows = []
+    for poll in current:
+        if is_open(poll):
+            options = ", ".join(f"{option.pk}: {option.label}" for option in poll.options.all())
+            rows.append(f"{poll.pk} · {poll.question}\n{options}")
+    return "\n\n".join(rows) or "Открытых голосований нет."
+
+
+def vote(telegram_id, trip_id, poll_id, option_id):
+    user = _linked_user(telegram_id)
+    cast_vote(user, trip_id, poll_id, option_id)
+    return "Голос учтён."
+
+
+@transaction.atomic
+def expense(telegram_id, trip_id, amount_text, category):
+    user = _linked_user(telegram_id)
+    membership = lock_trip_for(user, trip_id)
+    if not MONEY.fullmatch(amount_text) or category not in Category.values:
+        raise ValueError("Укажите сумму в BYN и категорию: housing, transport, food, activities или other.")
+    amount = Decimal(amount_text.replace(",", "."))
+    if amount <= 0:
+        raise ValueError("Сумма должна быть больше нуля.")
+    participants = membership.trip.memberships.filter(status="active").values_list("pk", flat=True)
+    values = {"amount": amount, "category": category, "occurred_on": timezone.localdate(), "description": ""}
+    record_expense(user, trip_id, values, equal_shares(amount, participants))
+    return "Расход сохранён. Сумма распределена поровну между активными участниками."

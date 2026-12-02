@@ -1,0 +1,16 @@
+from django.conf import settings
+from django.db import models
+
+
+class TelegramLink(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="telegram_link")
+    telegram_id = models.PositiveBigIntegerField(unique=True)
+    linked_at = models.DateTimeField(auto_now_add=True)
+
+
+class TelegramLinkCode(models.Model):
+    id = models.UUIDField(primary_key=True, editable=False)
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    digest = models.CharField(max_length=64, unique=True, editable=False)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)

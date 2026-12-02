@@ -19,7 +19,9 @@ from django.urls import include, path
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('api/v1/', include('api.urls')),
     path('accounts/', include('accounts.urls')),
+    path('accounts/telegram/', include('telegram_bot.urls')),
     path('trips/', include('trips.urls')),
     path('trips/<int:trip_id>/housing/', include('accommodations.urls')),
     path('trips/<int:trip_id>/', include('itineraries.urls')),

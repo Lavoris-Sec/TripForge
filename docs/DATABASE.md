@@ -100,7 +100,7 @@ erDiagram
 | `Poll` | FK `trip`, вопрос, срок и отметка ручного завершения |
 | `PollOption` | FK `poll` и подпись варианта |
 | `Vote` | FK `poll`, `option`, `member`. Уникальна пара опрос и участник. |
-| `Notification` | FK `member`, текст события, время создания, чтения и отправки в Telegram |
+| `Notification` | FK `member`, текст события, время создания, чтения, последней попытки и успешной отправки в Telegram |
 
 ```mermaid
 erDiagram
@@ -114,4 +114,14 @@ erDiagram
     POLL ||--o{ VOTE : records
     TRIP_MEMBER ||--o{ VOTE : casts
     TRIP_MEMBER ||--o{ NOTIFICATION : receives
+```
+
+## Привязка Telegram
+
+`TelegramLink` хранит один Telegram ID на пользователя и время подтверждения. `TelegramLinkCode` хранит UUID, FK 1:1 на пользователя, хеш, срок и отметку использования. Обе записи каскадно удаляются вместе с пользователем.
+
+```mermaid
+erDiagram
+    USER ||--o| TELEGRAM_LINK : binds
+    USER ||--o| TELEGRAM_LINK_CODE : receives
 ```

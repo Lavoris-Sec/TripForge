@@ -33,6 +33,13 @@ flowchart LR
     Collaboration --> Access
     Collaboration --> Finance["Чистые расчёты"]
     Collaboration --> ORM
+    Urls --> API["JSON API v1"]
+    API --> Access
+    API --> Collaboration
+    Telegram["Telegram Bot API"] --> Bot["Процесс Aiogram"]
+    Bot --> Access
+    Bot --> Collaboration
+    Bot --> ORM
     Form --> ORM
     Admin --> ORM["Django ORM"]
     ORM --> SQLite[("SQLite")]
@@ -51,5 +58,7 @@ flowchart LR
 | `providers` | Контракт и нормализация предложений, кеш и терминальный Search Lab |
 | `itineraries` | Маршрут, места и акции, план по дням |
 | `collaboration` | Плановый бюджет, расходы, расчёт переводов, голосования и уведомления |
+| `api` | Сериализаторы, аутентификация сеанса, пагинация и JSON-представления |
+| `telegram_bot` | Привязка Telegram, команды и доставка уведомлений |
 
 Форма регистрации проверяет имя и пароль, сохраняет пользователя и перенаправляет браузер на страницу входа. Это шаблон Post/Redirect/Get. Обновление страницы после успешной операции повторяет GET.

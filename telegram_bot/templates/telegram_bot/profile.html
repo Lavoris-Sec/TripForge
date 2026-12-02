@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Привязка Telegram — TripForge{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Привязка Telegram</h1>
+    {% if not enabled %}<p>Telegram-бот отключён.</p>{% endif %}
+    {% if link %}
+        <p>Telegram привязан {{ link.linked_at }}.</p>
+        <form method="post" action="{% url 'telegram_bot:unlink' %}">
+            {% csrf_token %}
+            <button type="submit">Отвязать Telegram</button>
+        </form>
+    {% elif enabled %}
+        {% if code %}
+            <p>Отправьте команду в личном чате с ботом. Код действует 10 минут.</p>
+            <p><code>/link {{ code }}</code></p>
+        {% endif %}
+        <form method="post" action="{% url 'telegram_bot:code' %}">
+            {% csrf_token %}
+            <button type="submit">Получить новый код</button>
+        </form>
+    {% endif %}
+</section>
+{% endblock %}

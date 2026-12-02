@@ -39,6 +39,11 @@
 | `collaboration/calculations.py`, `collaboration/services.py` | Расчёты и операции записи, общие для сайта и клиентов |
 | `collaboration/forms.py`, `collaboration/views.py`, `collaboration/urls.py`, `collaboration/notification_urls.py` | Формы, представления и адреса бюджета, расходов, опросов и уведомлений |
 | `collaboration/tests.py`, `collaboration/templates/collaboration/`, `templates/pagination.html` | Тесты, страницы и общий блок переходов между страницами |
+| `api/serializers.py`, `api/views.py`, `api/urls.py`, `api/tests.py` | Валидация JSON, сериализация моделей, доступ по объектам и тесты |
+| `telegram_bot/models.py`, `telegram_bot/linking.py`, `telegram_bot/migrations/` | Одноразовые коды, привязка и её схема |
+| `telegram_bot/bot.py`, `telegram_bot/commands.py`, `telegram_bot/delivery.py` | Обработчики Aiogram, общие операции Django, очередь отправки |
+| `telegram_bot/views.py`, `telegram_bot/urls.py`, `telegram_bot/templates/` | Страница привязки и POST-операции профиля |
+| `telegram_bot/management/commands/run_tripforge_bot.py`, `telegram_bot/tests.py` | Запуск отдельного процесса и тесты |
 | `.env.example` | Список переменных конфигурации с пустыми значениями |
 | `.gitignore` | Исключения Git для локального окружения, секретов и файлов сборки |
 | `venv/`, `.idea/` | Локальные файлы интерпретатора и PyCharm |
