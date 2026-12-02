@@ -20,9 +20,10 @@ class TripFlowTests(TestCase):
         cls.outsider = users.create_user(username="outsider")
 
     def setUp(self):
+        today = timezone.localdate()
         self.payload = {
             "title": "Поездка в Брест", "origin": "Минск", "destination": "Брест",
-            "start_date": "2027-01-02", "end_date": "2027-01-04", "planned_guests": 5,
+            "start_date": today.isoformat(), "end_date": (today + timedelta(days=2)).isoformat(), "planned_guests": 5,
             "budget_mode": "per_person", "budget": "100.25", "housing_budget": "400",
             "transport": "train", "housing_types": ["apartment"], "max_distance_m": 800,
         }
@@ -63,6 +64,19 @@ class TripFlowTests(TestCase):
         self.payload.update(end_date=self.payload["start_date"], housing_budget="600")
         response = self.client.post(reverse("trips:create"), self.payload)
         self.assertEqual(set(response.context["form"].errors), {"end_date", "housing_budget"})
+        self.assertFalse(Trip.objects.exists())
+
+    def test_calendar_and_numeric_bounds_on_create_request(self):
+        for field, value in (
+            ("start_date", "2622222-01-02"), ("start_date", "2099-02-29"),
+            ("start_date", "2099-13-01"), ("start_date", (timezone.localdate() - timedelta(days=1)).isoformat()),
+            ("planned_guests", "0"), ("planned_guests", "1001"),
+            ("budget", "NaN"), ("housing_budget", "10.001"),
+            ("max_distance_m", "-1"), ("max_distance_m", "2147483648"),
+        ):
+            with self.subTest(field=field, value=value):
+                page = self.client.post(reverse("trips:create"), {**self.payload, field: value})
+                self.assertIn(field, page.context["form"].errors)
         self.assertFalse(Trip.objects.exists())
 
     def test_outsider_cannot_read_or_change_trip(self):

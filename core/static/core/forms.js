@@ -26,3 +26,26 @@ document.addEventListener("submit", (event) => {
 });
 
 window.addEventListener("pageshow", resetPendingForms);
+
+const calendarFields = 'input[type="date"], input[type="datetime-local"]';
+
+function validateCalendar(field) {
+    field.setCustomValidity("");
+    const predecessor = field.dataset.after ? document.getElementById(field.dataset.after) : null;
+    if (field.validity.badInput || field.validity.rangeOverflow) {
+        field.setCustomValidity("Введите корректную дату с четырёхзначным годом.");
+    } else if (field.validity.rangeUnderflow) {
+        field.setCustomValidity("Дата раньше допустимой границы.");
+    } else if (field.value && predecessor?.value && predecessor.validity.valid && field.valueAsNumber <= predecessor.valueAsNumber) {
+        field.setCustomValidity("Дата и время окончания должны быть позже начала.");
+    }
+}
+
+document.addEventListener("input", (event) => {
+    if (!event.target.matches(calendarFields)) return;
+    const overflow = event.target.validity.rangeOverflow;
+    for (const field of event.target.form?.querySelectorAll(calendarFields) ?? []) {
+        validateCalendar(field);
+    }
+    if (overflow) event.target.reportValidity();
+});

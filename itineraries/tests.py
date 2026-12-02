@@ -60,6 +60,25 @@ class ItineraryTests(TestCase):
         Trip.objects.filter(pk=self.trip.pk).update(transport=Transport.TRAIN)
         self.assertNotContains(self.client.get(self.url("journey")), "Маршрут HeiGIT")
 
+    def test_journey_rejects_bad_arrival_and_coordinate_pairs_via_post(self):
+        cases = [
+            ("arrival", {"arrival": "2622222-01-03T11:00"}),
+            ("arrival", {"arrival": "2027-02-29T11:00"}),
+            ("arrival", {"arrival": "2028-02-29T25:00"}),
+            ("arrival", {"departure": "2028-02-29T12:00", "arrival": "2028-02-29T11:00"}),
+            ("origin_latitude", {"origin_latitude": "90.1", "origin_longitude": "0"}),
+            ("origin_longitude", {"origin_latitude": "0", "origin_longitude": "180.1"}),
+            ("origin_latitude", {"origin_longitude": "27.56"}),
+        ]
+        for field, data in cases:
+            with self.subTest(data=data):
+                response = self.client.post(self.url("journey_edit"), data)
+                self.assertIn(field, response.context["form"].errors)
+        self.assertFalse(Journey.objects.exists())
+        self.assertRedirects(self.client.post(self.url("journey_edit"), {
+            "departure": "2028-02-29T10:00", "arrival": "2028-02-29T11:00",
+        }), self.url("journey"))
+
     def test_roles_and_scoped_day(self):
         target = ItineraryDay.objects.create(trip=self.trip, date=self.trip.start_date, start_time=time(9), end_time=time(18))
         self.client.force_login(self.member)

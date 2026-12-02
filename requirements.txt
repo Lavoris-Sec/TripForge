@@ -23,6 +23,7 @@ propcache==0.5.4
 psycopg[binary]==3.3.4
 pydantic==2.14.4
 pydantic-core==2.50.5
+python-dotenv==1.2.2
 sqlparse==0.6.1
 typing-extensions==4.16.0
 typing-inspection==0.4.5

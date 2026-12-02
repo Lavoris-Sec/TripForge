@@ -1,11 +1,19 @@
 from decimal import Decimal
 
 from django import forms
+from django.utils import timezone
+
+from core.form_fields import CalendarDateField
 
 from .models import HOUSING_CHOICES, BudgetMode, Preference, Trip
 
 
 class TripForm(forms.ModelForm):
+    start_date = CalendarDateField(label="Дата заезда")
+    end_date = CalendarDateField(label="Дата выезда")
+    max_distance_m = forms.IntegerField(
+        label="Максимум между объектами, м", min_value=0, max_value=2_147_483_647, initial=1500,
+    )
     housing_types = forms.MultipleChoiceField(
         label="Виды жилья", choices=HOUSING_CHOICES, required=False, widget=forms.CheckboxSelectMultiple,
         help_text="Оставьте поле пустым, чтобы рассматривать любые виды жилья.",
@@ -24,22 +32,30 @@ class TripForm(forms.ModelForm):
             "max_distance_m", "interests",
         )
         widgets = {
-            "start_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
-            "end_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             "interests": forms.Textarea(attrs={"rows": 3}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance._state.adding:
+            today = timezone.localdate().isoformat()
+            self.fields["start_date"].widget.attrs["min"] = today
+            self.fields["end_date"].widget.attrs["min"] = today
+        self.fields["end_date"].widget.attrs["data-after"] = self["start_date"].id_for_label
 
     def clean(self):
         data = super().clean()
         start, end = data.get("start_date"), data.get("end_date")
+        if start is not None and self.instance._state.adding and start < timezone.localdate():
+            self.add_error("start_date", "Для новой поездки дата начала должна быть сегодня или позже.")
         if start is not None and end is not None and end <= start:
             self.add_error("end_date", "Дата выезда должна быть позже даты заезда.")
         budget, housing = data.get("budget"), data.get("housing_budget")
         if budget is not None and housing is not None and data.get("budget_mode"):
             total = budget
-            if data["budget_mode"] == BudgetMode.PER_PERSON and data.get("planned_guests"):
-                total *= data["planned_guests"]
-            if housing > total:
+            if data["budget_mode"] == BudgetMode.PER_PERSON:
+                total = budget * data["planned_guests"] if "planned_guests" in data else None
+            if total is not None and housing > total:
                 self.add_error("housing_budget", "Бюджет жилья превышает общий бюджет группы.")
         return data
 

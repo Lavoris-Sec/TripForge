@@ -2,6 +2,7 @@ from urllib.parse import urlsplit
 
 from django import forms
 
+from core.form_fields import CalendarDateField, CalendarDateTimeField
 from providers.imports import public_url
 
 from .models import Deal, ItineraryDay, ItineraryStop, Journey, Place
@@ -25,6 +26,13 @@ def checked_url(value):
 
 
 class JourneyForm(forms.ModelForm):
+    departure = CalendarDateTimeField(label="Дата и время отправления", required=False)
+    arrival = CalendarDateTimeField(label="Дата и время прибытия", required=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["arrival"].widget.attrs["data-after"] = self["departure"].id_for_label
+
     class Meta:
         model = Journey
         fields = (
@@ -36,10 +44,6 @@ class JourneyForm(forms.ModelForm):
             "destination_latitude": "Широта назначения", "destination_longitude": "Долгота назначения",
             "departure": "Дата и время отправления", "arrival": "Дата и время прибытия",
             "ticket_url": "Ссылка на расписание или билеты", "notes": "Заметки",
-        }
-        widgets = {
-            field: forms.DateTimeInput(format="%Y-%m-%dT%H:%M", attrs={"type": "datetime-local"})
-            for field in ("departure", "arrival")
         }
 
     def clean(self):
@@ -87,6 +91,8 @@ class PlaceForm(forms.ModelForm):
 
 
 class DealForm(forms.ModelForm):
+    valid_until = CalendarDateField(label="Действует до", required=False)
+
     class Meta:
         model = Deal
         fields = ("title", "source_url", "price", "valid_until", "terms")
@@ -94,7 +100,6 @@ class DealForm(forms.ModelForm):
             "title": "Акция", "source_url": "Ссылка Slivki", "price": "Цена, BYN",
             "valid_until": "Действует до", "terms": "Условия из источника",
         }
-        widgets = {"valid_until": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})}
 
     def clean_source_url(self):
         value = checked_url(self.cleaned_data["source_url"])
@@ -111,18 +116,20 @@ class DealForm(forms.ModelForm):
 
 
 class DayForm(forms.ModelForm):
+    date = CalendarDateField(label="День")
+
     class Meta:
         model = ItineraryDay
         fields = ("date", "start_time", "end_time", "budget")
         labels = {"date": "День", "start_time": "Начало", "end_time": "Конец", "budget": "Бюджет дня, BYN"}
         widgets = {
-            "date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             **{field: forms.TimeInput(format="%H:%M", attrs={"type": "time"}) for field in ("start_time", "end_time")},
         }
 
     def __init__(self, *args, trip, **kwargs):
         self.trip = trip
         super().__init__(*args, **kwargs)
+        self.fields["date"].widget.attrs.update(min=trip.start_date.isoformat(), max=trip.end_date.isoformat())
 
     def clean(self):
         data = super().clean()

@@ -5,6 +5,7 @@ from django import forms
 from django.db.models import Q
 from django.utils import timezone
 
+from core.form_fields import CalendarDateField, CalendarDateTimeField
 from trips.models import MemberStatus, TripMember
 
 from .calculations import equal_shares
@@ -34,6 +35,7 @@ class BudgetForm(forms.Form):
 
 
 class ExpenseForm(forms.ModelForm):
+    occurred_on = CalendarDateField(label="Дата расхода")
     amount = forms.DecimalField(label="Сумма, BYN", max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
     participants = forms.ModelMultipleChoiceField(label="Кому распределить расход", queryset=TripMember.objects.none())
     split_mode = forms.ChoiceField(label="Распределение", choices=[("equal", "Поровну"), ("manual", "Свои суммы")])
@@ -46,7 +48,6 @@ class ExpenseForm(forms.ModelForm):
     class Meta:
         model = Expense
         fields = ("amount", "category", "occurred_on", "description")
-        widgets = {"occurred_on": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})}
 
     def __init__(self, *args, trip, **kwargs):
         super().__init__(*args, **kwargs)
@@ -91,6 +92,7 @@ class ExpenseForm(forms.ModelForm):
 
 
 class PollForm(forms.ModelForm):
+    ends_at = CalendarDateTimeField(label="Срок голосования")
     options = forms.CharField(
         label="Варианты ответа", max_length=1300, widget=forms.Textarea(attrs={"rows": 4}),
         help_text="От двух до десяти вариантов, каждый на новой строке.",
@@ -99,7 +101,6 @@ class PollForm(forms.ModelForm):
     class Meta:
         model = Poll
         fields = ("question", "ends_at")
-        widgets = {"ends_at": forms.DateTimeInput(format="%Y-%m-%dT%H:%M", attrs={"type": "datetime-local"})}
 
     def clean_ends_at(self):
         deadline = self.cleaned_data["ends_at"]

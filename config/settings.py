@@ -15,8 +15,11 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
+from .environment import load_local_settings
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_local_settings(BASE_DIR / '.env')
 
 
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '').strip()
@@ -48,7 +51,9 @@ if os.environ.get('DJANGO_TRUST_PROXY_SSL_HEADER') == '1':
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 HEIGIT_API_KEY = os.environ.get('HEIGIT_API_KEY', '').strip()
 TRIPFORGE_OVERPASS_ENABLED = os.environ.get('TRIPFORGE_OVERPASS_ENABLED') == '1'
+TRIPFORGE_OVERPASS_INSTANCE = os.environ.get('TRIPFORGE_OVERPASS_INSTANCE') or 'private-coffee'
 TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
+BRAVE_SEARCH_API_KEY = os.environ.get('BRAVE_SEARCH_API_KEY', '').strip()
 
 try:
     TRIPFORGE_MAX_LODGINGS = int(os.environ.get('TRIPFORGE_MAX_LODGINGS') or '3')

@@ -1,12 +1,31 @@
 from decimal import Decimal
 from io import StringIO
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
+from config.environment import load_local_settings
 from trips.models import Trip
+
+
+class EnvironmentTests(SimpleTestCase):
+    def test_local_settings_preserve_process_values_and_do_not_expand_references(self):
+        with TemporaryDirectory() as directory, patch.dict(os.environ, {"DJANGO_DEBUG": "0"}, clear=True):
+            path = Path(directory) / ".env"
+            path.write_text(
+                'DJANGO_DEBUG=1\nBRAVE_SEARCH_API_KEY="literal-${OTHER}"\nUNRELATED_SETTING=1\n',
+                encoding="utf-8-sig",
+            )
+            load_local_settings(path)
+            self.assertEqual(os.environ["DJANGO_DEBUG"], "0")
+            self.assertEqual(os.environ["BRAVE_SEARCH_API_KEY"], "literal-${OTHER}")
+            self.assertNotIn("UNRELATED_SETTING", os.environ)
 
 
 class HomeTests(SimpleTestCase):
