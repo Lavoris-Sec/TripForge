@@ -8,6 +8,7 @@ from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 
+from collaboration.services import notify_trip
 from providers.contracts import Provenance, SearchCriteria
 from trips.models import MemberStatus, Preference
 from trips.services import lock_trip_for
@@ -135,4 +136,5 @@ def save_plan(user, trip_id, run_id, index):
         PlanItem(plan=plan, guests=item["guests"], cost=item["cost"], snapshot=item)
         for item in snapshot["items"]
     )
+    notify_trip(trip, "План жилья обновлён.", actor=user)
     return plan

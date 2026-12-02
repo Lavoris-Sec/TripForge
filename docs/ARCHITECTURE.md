@@ -29,6 +29,10 @@ flowchart LR
     Itinerary --> Overpass["Overpass API"]
     Itinerary --> ORM
     Itinerary --> Leaflet["Leaflet и тайлы OSM в браузере"]
+    Urls --> Collaboration["Представления collaboration"]
+    Collaboration --> Access
+    Collaboration --> Finance["Чистые расчёты"]
+    Collaboration --> ORM
     Form --> ORM
     Admin --> ORM["Django ORM"]
     ORM --> SQLite[("SQLite")]
@@ -46,5 +50,6 @@ flowchart LR
 | `core` | Главная страница и общие элементы |
 | `providers` | Контракт и нормализация предложений, кеш и терминальный Search Lab |
 | `itineraries` | Маршрут, места и акции, план по дням |
+| `collaboration` | Плановый бюджет, расходы, расчёт переводов, голосования и уведомления |
 
 Форма регистрации проверяет имя и пароль, сохраняет пользователя и перенаправляет браузер на страницу входа. Это шаблон Post/Redirect/Get. Обновление страницы после успешной операции повторяет GET.

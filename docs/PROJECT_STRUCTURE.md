@@ -35,6 +35,10 @@
 | `itineraries/forms.py`, `itineraries/views.py`, `itineraries/urls.py` | Проверяемые формы и маршруты для просмотра и редактирования |
 | `itineraries/services.py`, `itineraries/scheduling.py` | Проверка интервалов, подготовка координат и распределение посещений |
 | `itineraries/tests.py`, `itineraries/static/itineraries/map.js`, `itineraries/templates/itineraries/` | Тесты, карта Leaflet и HTML страниц |
+| `collaboration/models.py`, `collaboration/migrations/` | План, расходы, доли, опросы и уведомления |
+| `collaboration/calculations.py`, `collaboration/services.py` | Расчёты и операции записи, общие для сайта и клиентов |
+| `collaboration/forms.py`, `collaboration/views.py`, `collaboration/urls.py`, `collaboration/notification_urls.py` | Формы, представления и адреса бюджета, расходов, опросов и уведомлений |
+| `collaboration/tests.py`, `collaboration/templates/collaboration/`, `templates/pagination.html` | Тесты, страницы и общий блок переходов между страницами |
 | `.env.example` | Список переменных конфигурации с пустыми значениями |
 | `.gitignore` | Исключения Git для локального окружения, секретов и файлов сборки |
 | `venv/`, `.idea/` | Локальные файлы интерпретатора и PyCharm |

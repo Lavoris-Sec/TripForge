@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     'trips.apps.TripsConfig',
     'providers',
     'itineraries',
+    'collaboration',
 ]
 
 MIDDLEWARE = [

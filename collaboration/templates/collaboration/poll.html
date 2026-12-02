@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{{ poll.question }} — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>{{ poll.question }}</h1>
+    <p><a href="{% url 'collaboration:polls' trip.pk %}">Голосования</a></p>
+    <p>{% if open %}Приём голосов до {{ poll.ends_at }}{% else %}Голосование завершено{% endif %}</p>
+    <ul>{% for option in options %}<li>{{ option.label }} · {{ option.vote_count }}</li>{% endfor %}</ul>
+    {% if voted %}<p>Ваш голос учтён.</p>{% endif %}
+    {% if open and not voted %}
+        <form method="post" action="{% url 'collaboration:vote' trip.pk poll.pk %}">
+            {% csrf_token %}
+            {{ form.as_p }}
+            <button type="submit">Проголосовать</button>
+        </form>
+    {% endif %}
+    {% if organizer and open %}
+        <form method="post" action="{% url 'collaboration:poll_close' trip.pk poll.pk %}">
+            {% csrf_token %}
+            <button class="link-button" type="submit">Завершить голосование</button>
+        </form>
+    {% endif %}
+</section>
+{% endblock %}

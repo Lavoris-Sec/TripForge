@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Расходы — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Расходы</h1>
+    <p class="nav-links">
+        <a href="{% url 'collaboration:budget' trip.pk %}">Бюджет</a>
+        <a href="{% url 'collaboration:settlement' trip.pk %}">Взаиморасчёты</a>
+        <a class="button" href="{% url 'collaboration:expense_create' trip.pk %}">Добавить расход</a>
+    </p>
+    {% for expense in expense_page %}
+        <article>
+            <h2>{{ expense.get_category_display }} · {{ expense.amount }} BYN</h2>
+            <p>{{ expense.payer.user.get_username }} · {{ expense.occurred_on }}{% if expense.description %} · {{ expense.description }}{% endif %}</p>
+            <ul>
+                {% for share in expense.shares.all %}<li>{{ share.member.user.get_username }} · {{ share.amount }} BYN</li>{% endfor %}
+            </ul>
+            {% if expense.payer_id == membership.pk %}
+                <div class="nav-links">
+                    <a href="{% url 'collaboration:expense_edit' trip.pk expense.pk %}">Изменить</a>
+                    <form method="post" action="{% url 'collaboration:expense_remove' trip.pk expense.pk %}">
+                        {% csrf_token %}
+                        <button class="link-button" type="submit">Удалить расход</button>
+                    </form>
+                </div>
+            {% endif %}
+        </article>
+    {% empty %}<p>Расходов пока нет.</p>{% endfor %}
+    {% include "pagination.html" with page=expense_page %}
+</section>
+{% endblock %}

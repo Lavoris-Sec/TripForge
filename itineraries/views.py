@@ -8,6 +8,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
 from django.views.generic import FormView
 
+from collaboration.services import notify_trip
 from providers.heigit import RoutingUnavailable, directions
 from providers.overpass import nearby_sights
 from trips.models import TripRole
@@ -105,6 +106,7 @@ class OrganizerForm(LoginRequiredMixin, FormView):
         model = form.save(commit=False)
         model.trip = self.trip
         model.save()
+        notify_trip(self.trip, "План поездки обновлён.", actor=self.request.user)
         return redirect(self.destination, trip_id=self.trip.pk)
 
 
@@ -218,6 +220,7 @@ class StopEditView(OrganizerForm):
         model = form.save(commit=False)
         model.day = self.day
         model.save()
+        notify_trip(self.trip, "План дня обновлён.", actor=self.request.user)
         return redirect("itineraries:day", trip_id=self.trip.pk, day_id=self.day.pk)
 
 
@@ -228,6 +231,7 @@ def remove_stop(request, trip_id, day_id, stop_id):
     trip = lock_trip_for(request.user, trip_id, organizer=True).trip
     stop = get_object_or_404(ItineraryStop, day__trip=trip, day_id=day_id, pk=stop_id)
     stop.delete()
+    notify_trip(trip, "План дня обновлён.", actor=request.user)
     return redirect("itineraries:day", trip_id=trip_id, day_id=day_id)
 
 
@@ -245,6 +249,8 @@ def fill_day(request, trip_id, day_id):
         ItineraryStop(day=model, place=place, start_time=start, minutes=minutes)
         for place, start, minutes in suggestions
     )
+    if suggestions:
+        notify_trip(trip, "План дня обновлён.", actor=request.user)
     messages.info(request, f"Добавлено посещений: {len(suggestions)}.")
     return redirect("itineraries:day", trip_id=trip_id, day_id=day_id)
 

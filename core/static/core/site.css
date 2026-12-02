@@ -44,4 +44,6 @@ button, .button {
 .helptext { display: block; font-size: .9rem; }
 .errorlist { color: #982015; }
 .trip-map { height: min(60vh, 30rem); border-radius: .6rem; }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: .55rem; border-bottom: 1px solid #cbd9ce; text-align: start; }
 :focus-visible { outline: 3px solid #065fc5; outline-offset: 3px; }

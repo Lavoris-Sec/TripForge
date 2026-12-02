@@ -10,6 +10,8 @@ from django.views.decorators.http import require_POST, require_safe
 from django.views.generic import FormView, ListView, TemplateView
 from django.views.generic.edit import DeleteView, UpdateView
 
+from collaboration.services import notify_trip
+
 from . import services
 from .forms import PreferenceForm, TripForm
 from .models import MemberStatus, Preference, TripRole
@@ -48,6 +50,12 @@ class TripUpdateView(LoginRequiredMixin, OrganizerTripMixin, UpdateView):
     template_name = "trips/form.html"
     form_class = TripForm
     http_method_names = ["get", "post", "head", "options"]
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        if form.has_changed():
+            notify_trip(self.object, "Параметры поездки изменены.", actor=self.request.user)
+        return response
 
     def get_success_url(self):
         return reverse_lazy("trips:detail", kwargs={"pk": self.object.pk})

@@ -23,5 +23,7 @@ urlpatterns = [
     path('trips/', include('trips.urls')),
     path('trips/<int:trip_id>/housing/', include('accommodations.urls')),
     path('trips/<int:trip_id>/', include('itineraries.urls')),
+    path('trips/<int:trip_id>/', include('collaboration.urls')),
+    path('notifications/', include('collaboration.notification_urls')),
     path('', include('core.urls')),
 ]

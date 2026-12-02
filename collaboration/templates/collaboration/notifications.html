@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Уведомления — TripForge{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Уведомления</h1>
+    <ul>
+        {% for entry in entries %}
+            <li>
+                <a href="{% url 'trips:detail' entry.member.trip_id %}">{{ entry.member.trip.title }}</a>
+                · {{ entry.text }} · {{ entry.created_at }}
+                {% if not entry.read_at %}
+                    <form method="post" action="{% url 'collaboration_notifications:read' entry.pk %}">
+                        {% csrf_token %}
+                        <button class="link-button" type="submit">Отметить прочитанным</button>
+                    </form>
+                {% endif %}
+            </li>
+        {% empty %}<li>Уведомлений пока нет.</li>{% endfor %}
+    </ul>
+    {% include "pagination.html" with page=entries %}
+</section>
+{% endblock %}

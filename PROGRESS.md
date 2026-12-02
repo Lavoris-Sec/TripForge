@@ -45,4 +45,9 @@
 - После исправления передачи заголовка ответа в Django `manage.py test` прошёл 38 тестов. `manage.py check` сообщил 0 проблем, `manage.py makemigrations --check --dry-run` изменений не нашёл. `manage.py migrate --noinput` применил `itineraries.0001_initial`, `manage.py migrate --check` завершился с кодом 0.
 - Отдельный живой вызов `nearby_sights(27.56, 53.90)` к Overpass завершился `RoutingUnavailable`. Запись и дедупликация проверены с mock. Ключ HeiGIT в среде отсутствует, живой расчёт маршрута не запускался.
 
-Следующий этап — расходы, балансы, голосования и уведомления.
+## 2026-12-03. Этап 6 — расходы, голосования и уведомления
+
+- Добавлены раздельный бюджет, журнал расходов с равными и пользовательскими долями, балансы, предложения переводов, голосования со сроком и личные уведомления.
+- `manage.py test` прошёл 43 теста. `manage.py check` сообщил 0 проблем, `manage.py makemigrations --check --dry-run` изменений не нашёл. `manage.py migrate --noinput` применил `collaboration.0001_initial`, `manage.py migrate --check` завершился с кодом 0.
+
+Следующий этап — API и Telegram.

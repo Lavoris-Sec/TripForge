@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Бюджет — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Бюджет</h1>
+    <p><a href="{% url 'trips:detail' trip.pk %}">{{ trip.title }}</a></p>
+    <p>Лимит группы — {{ trip.total_budget }} BYN · жильё — до {{ trip.housing_budget }} BYN</p>
+    <table>
+        <thead><tr><th scope="col">Категория</th><th scope="col">План, BYN</th><th scope="col">Факт, BYN</th></tr></thead>
+        <tbody>
+            {% for label, amount, paid in categories %}
+                <tr><th scope="row">{{ label }}</th><td>{{ amount|default_if_none:"—" }}</td><td>{{ paid }}</td></tr>
+            {% endfor %}
+            <tr><th scope="row">Всего</th><td>{{ planned }}</td><td>{{ actual }}</td></tr>
+        </tbody>
+    </table>
+    <p class="nav-links">
+        {% if organizer %}<a href="{% url 'collaboration:budget_edit' trip.pk %}">Распределить бюджет</a>{% endif %}
+        <a href="{% url 'collaboration:expenses' trip.pk %}">Расходы</a>
+        <a href="{% url 'collaboration:settlement' trip.pk %}">Взаиморасчёты</a>
+    </p>
+</section>
+{% endblock %}

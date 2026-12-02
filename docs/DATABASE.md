@@ -89,3 +89,29 @@ erDiagram
     ITINERARY_DAY ||--o{ ITINERARY_STOP : contains
     PLACE ||--o{ ITINERARY_STOP : appears
 ```
+
+## Финансы и голосования
+
+| Модель | Поля и связи |
+| --- | --- |
+| `BudgetLine` | FK `trip`, уникальная в поездке категория, плановая сумма `amount` |
+| `Expense` | Плательщик `payer` через `TripMember`, сумма, категория, дата и описание |
+| `ExpenseShare` | FK `expense` и `member`, уникальная в расходе доля участника, сумма |
+| `Poll` | FK `trip`, вопрос, срок и отметка ручного завершения |
+| `PollOption` | FK `poll` и подпись варианта |
+| `Vote` | FK `poll`, `option`, `member`. Уникальна пара опрос и участник. |
+| `Notification` | FK `member`, текст события, время создания, чтения и отправки в Telegram |
+
+```mermaid
+erDiagram
+    TRIP ||--o{ BUDGET_LINE : plans
+    TRIP_MEMBER ||--o{ EXPENSE : pays
+    EXPENSE ||--|{ EXPENSE_SHARE : splits
+    TRIP_MEMBER ||--o{ EXPENSE_SHARE : shares
+    TRIP ||--o{ POLL : opens
+    POLL ||--|{ POLL_OPTION : offers
+    POLL_OPTION ||--o{ VOTE : receives
+    POLL ||--o{ VOTE : records
+    TRIP_MEMBER ||--o{ VOTE : casts
+    TRIP_MEMBER ||--o{ NOTIFICATION : receives
+```

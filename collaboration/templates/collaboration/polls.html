@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Голосования — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Голосования</h1>
+    <p><a href="{% url 'trips:detail' trip.pk %}">{{ trip.title }}</a></p>
+    {% if organizer %}<p><a class="button" href="{% url 'collaboration:poll_create' trip.pk %}">Новое голосование</a></p>{% endif %}
+    <ul>
+        {% for poll in polls %}
+            <li><a href="{% url 'collaboration:poll' trip.pk poll.pk %}">{{ poll.question }}</a></li>
+        {% empty %}<li>Голосований пока нет.</li>{% endfor %}
+    </ul>
+    {% include "pagination.html" with page=polls %}
+</section>
+{% endblock %}

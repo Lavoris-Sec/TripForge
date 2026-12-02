@@ -15,6 +15,7 @@
             <div class="nav-links">
                 {% if user.is_authenticated %}
                     <a href="{% url 'trips:list' %}">Мои поездки</a>
+                    <a href="{% url 'collaboration_notifications:list' %}">Уведомления</a>
                     <a href="{% url 'accounts:profile' %}">Профиль</a>
                     <form method="post" action="{% url 'accounts:logout' %}">
                         {% csrf_token %}

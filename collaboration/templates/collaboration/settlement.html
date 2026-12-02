@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Взаиморасчёты — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Взаиморасчёты</h1>
+    <p><a href="{% url 'collaboration:expenses' trip.pk %}">Расходы</a></p>
+    <h2>Балансы группы</h2>
+    <ul>
+        {% for name, amount in balances %}<li>{{ name }} · {{ amount }} BYN</li>{% empty %}<li>Расходов пока нет.</li>{% endfor %}
+    </ul>
+    <h2>Предлагаемые переводы</h2>
+    <ul>
+        {% for from_name, to_name, amount in transfers %}<li>{{ from_name }} → {{ to_name }} · {{ amount }} BYN</li>{% empty %}<li>Переводы не требуются.</li>{% endfor %}
+    </ul>
+</section>
+{% endblock %}
