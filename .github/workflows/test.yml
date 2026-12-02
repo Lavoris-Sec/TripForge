@@ -11,8 +11,9 @@ permissions:
 jobs:
   sqlite:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       DJANGO_HSTS_SECONDS: "31536000"
