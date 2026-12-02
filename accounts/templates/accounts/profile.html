@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+
+{% block title %}Профиль — TripForge{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Профиль</h1>
+    <p>Имя пользователя — <strong>{{ user.get_username }}</strong></p>
+</section>
+{% endblock %}

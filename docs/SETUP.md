@@ -9,12 +9,13 @@
 $env:DJANGO_SECRET_KEY = (& .\venv\Scripts\python.exe -c 'from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())')
 $env:DJANGO_DEBUG = '1'
 .\venv\Scripts\python.exe manage.py check
+.\venv\Scripts\python.exe manage.py migrate
 .\venv\Scripts\python.exe manage.py runserver
 ```
 
 Переменные PowerShell действуют в текущем сеансе. При запуске через PyCharm укажите те же переменные в конфигурации запуска. `.env.example` служит перечнем имён, текущая конфигурация читает переменные процесса. `DJANGO_ALLOWED_HOSTS` принимает список хостов через запятую, по умолчанию разрешены локальные хосты.
 
-На стадии исходного каркаса адрес `http://127.0.0.1:8000/admin/login/` открывает форму входа. Применение миграций и создание администратора описываются после подключения пользовательской модели.
+Откройте `http://127.0.0.1:8000/` и зарегистрируйтесь через форму. Для доступа к `/admin/` создайте отдельную учётную запись командой `.\venv\Scripts\python.exe manage.py createsuperuser`.
 
 ## Search Lab
 

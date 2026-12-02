@@ -16,5 +16,12 @@
 - Добавлены `providers/`, контракт адаптеров, кеш, генератор запроса, CSV/JSON-импорт с диагностикой и отдельный демофайл. Живые запросы к API отсутствуют до подтверждения разрешённого интерфейса.
 - `python -m unittest providers.tests` и `manage.py test` прошли по 10 тестов. `manage.py check` сообщил 0 проблем. Команды `python -m providers import providers/fixtures/housing_demo.csv --demo` и `python -m providers query Minsk 2027-01-02 2027-01-04 5` вернули две демонстрационные записи и корректно сформированный поисковый запрос соответственно.
 - `db.sqlite3`, появившийся при проверке миграций, имеет размер 0 байт. Пользовательские миграции ещё не применялись.
+- Коммит `3437e00` отправлен в `origin/main`.
 
-Следующий этап — Django foundation, начиная с `AUTH_USER_MODEL`.
+## 2026-12-03. Этап 2 — Django foundation
+
+- Подключены приложения и модель `accounts.User`, добавлены `accounts/migrations/0001_initial.py`, главная, регистрация, вход, выход через POST, профиль и общий шаблон.
+- `manage.py showmigrations` подтвердил отсутствие применённых миграций перед первым `manage.py migrate --noinput`. Миграция пользователя и встроенные миграции выполнены. `manage.py migrate --check` завершился с кодом 0.
+- `manage.py check` сообщил 0 проблем, `manage.py makemigrations --check --dry-run` изменений не нашёл. После замены сравнения локализованного текста ошибки на код `password_mismatch` все 16 тестов `manage.py test` прошли.
+
+Следующий этап — поездки, участники, права и приглашения.

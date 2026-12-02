@@ -1,6 +1,6 @@
 # API и интеграции
 
-Корневой URLconf предоставляет `/admin/`, встроенный интерфейс администрирования Django. Поиск пока доступен через командную строку и интерфейсы Python. Статусы внешних интеграций приведены в [SOURCES.md](SOURCES.md).
+HTML-маршруты Django включают `/`, `/accounts/register/`, `/accounts/login/`, `/accounts/logout/`, `/accounts/profile/` и `/admin/`. Вход, выход и регистрация принимают формы через POST с CSRF. Поиск доступен через командную строку и интерфейсы Python. Статусы внешних интеграций приведены в [SOURCES.md](SOURCES.md).
 
 ## Контракт Search Lab
 
