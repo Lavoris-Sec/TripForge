@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Удаление поездки — TripForge{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Удалить поездку «{{ object.title }}»?</h1>
+    <p>Будут удалены приглашения, участники и данные поездки.</p>
+    <form method="post">
+        {% csrf_token %}
+        <button type="submit">Удалить поездку</button>
+        <a href="{% url 'trips:detail' object.pk %}">Отмена</a>
+    </form>
+</section>
+{% endblock %}

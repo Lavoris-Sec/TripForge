@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{% if object %}Редактирование{% else %}Новая поездка{% endif %} — TripForge{% endblock %}
+{% block content %}
+<section class="panel form-panel">
+    <h1>{% if object %}Редактирование поездки{% else %}Новая поездка{% endif %}</h1>
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_div }}
+        <p><button type="submit">Сохранить</button></p>
+    </form>
+</section>
+{% endblock %}

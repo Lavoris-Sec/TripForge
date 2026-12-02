@@ -1,3 +1,134 @@
-from django.test import TestCase
+from datetime import timedelta
+from decimal import Decimal
 
-# Create your tests here.
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from .models import Invitation, MemberStatus, Preference, Trip, TripMember, TripRole
+from .services import invitation_token
+
+
+@override_settings(SECURE_SSL_REDIRECT=False)
+class TripFlowTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        users = get_user_model().objects
+        cls.organizer = users.create_user(username="organizer")
+        cls.member = users.create_user(username="member")
+        cls.outsider = users.create_user(username="outsider")
+
+    def setUp(self):
+        self.payload = {
+            "title": "Поездка в Брест", "origin": "Минск", "destination": "Брест",
+            "start_date": "2027-01-02", "end_date": "2027-01-04", "planned_guests": 5,
+            "budget_mode": "per_person", "budget": "100.25", "housing_budget": "400",
+            "transport": "train", "housing_types": ["apartment"], "max_distance_m": 800,
+        }
+        self.client.force_login(self.organizer)
+
+    def create_trip(self):
+        response = self.client.post(reverse("trips:create"), self.payload)
+        trip = Trip.objects.get()
+        self.assertRedirects(response, reverse("trips:detail", args=[trip.pk]))
+        return trip
+
+    def invite(self, trip):
+        response = self.client.post(reverse("trips:invite", args=[trip.pk]))
+        self.assertRedirects(response, reverse("trips:detail", args=[trip.pk]))
+        invitation = Invitation.objects.get()
+        url = reverse("trips:join", args=[invitation_token(invitation)])
+        self.assertContains(self.client.get(reverse("trips:detail", args=[trip.pk])), url)
+        self.assertNotEqual(invitation.token_hash, invitation_token(invitation))
+        return invitation, url
+
+    def test_create_update_delete_as_organizer(self):
+        trip = self.create_trip()
+        self.assertEqual(trip.total_budget, Decimal("501.25"))
+        self.assertEqual(trip.memberships.get().role, TripRole.ORGANIZER)
+        self.assertContains(self.client.get(reverse("trips:list")), trip.title)
+        self.payload["title"] = "Новый заголовок"
+        edit = self.client.post(reverse("trips:edit", args=[trip.pk]), self.payload)
+        self.assertRedirects(edit, reverse("trips:detail", args=[trip.pk]))
+        trip.refresh_from_db()
+        self.assertEqual(trip.title, "Новый заголовок")
+        delete = reverse("trips:delete", args=[trip.pk])
+        self.assertContains(self.client.get(delete), trip.title)
+        self.assertTrue(Trip.objects.filter(pk=trip.pk).exists())
+        self.assertRedirects(self.client.post(delete), reverse("trips:list"))
+        self.assertFalse(Trip.objects.exists())
+
+    def test_trip_validation(self):
+        self.payload.update(end_date=self.payload["start_date"], housing_budget="600")
+        response = self.client.post(reverse("trips:create"), self.payload)
+        self.assertEqual(set(response.context["form"].errors), {"end_date", "housing_budget"})
+        self.assertFalse(Trip.objects.exists())
+
+    def test_outsider_cannot_read_or_change_trip(self):
+        trip = self.create_trip()
+        self.client.force_login(self.outsider)
+        self.assertNotContains(self.client.get(reverse("trips:list")), trip.title)
+        for action in ("detail", "edit", "delete", "preference"):
+            with self.subTest(action=action):
+                self.assertEqual(self.client.get(reverse(f"trips:{action}", args=[trip.pk])).status_code, 404)
+        for action in ("edit", "delete", "invite", "preference"):
+            with self.subTest(action=action):
+                self.assertEqual(
+                    self.client.post(reverse(f"trips:{action}", args=[trip.pk]), self.payload).status_code, 404,
+                )
+
+    def test_accept_invitation_once_and_update_only_own_preference(self):
+        trip = self.create_trip()
+        invitation, url = self.invite(trip)
+        own = trip.memberships.get(user=self.organizer)
+        Preference.objects.create(membership=own, interests="Музеи")
+        self.client.force_login(self.member)
+
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page["Referrer-Policy"], "no-referrer")
+        self.assertNotContains(page, trip.title)
+        invitation.refresh_from_db()
+        self.assertIsNone(invitation.used_at)
+        self.assertRedirects(self.client.post(url), reverse("trips:detail", args=[trip.pk]))
+        member = trip.memberships.get(user=self.member)
+        self.assertEqual(member.role, TripRole.MEMBER)
+        self.assertEqual(trip.planned_guests, 5)
+        self.assertEqual(self.client.post(reverse("trips:edit", args=[trip.pk]), self.payload).status_code, 404)
+        self.assertEqual(self.client.post(reverse("trips:invite", args=[trip.pk])).status_code, 404)
+        preference_url = reverse("trips:preference", args=[trip.pk])
+        self.assertRedirects(self.client.post(preference_url, {
+            "interests": "Замки", "membership": own.pk, "personal_budget": "50",
+        }), reverse("trips:detail", args=[trip.pk]))
+        self.assertEqual(Preference.objects.get(membership=member).interests, "Замки")
+        self.assertEqual(Preference.objects.get(membership=own).interests, "Музеи")
+
+        self.client.force_login(self.outsider)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        self.assertFalse(trip.memberships.filter(user=self.outsider).exists())
+
+    def test_expired_invitation_is_rejected(self):
+        trip = self.create_trip()
+        invitation, url = self.invite(trip)
+        Invitation.objects.filter(pk=invitation.pk).update(expires_at=timezone.now() - timedelta(seconds=1))
+        self.client.force_login(self.member)
+        self.assertEqual(self.client.post(url).status_code, 404)
+
+    def test_organizer_can_revoke_invitation_and_member(self):
+        trip = self.create_trip()
+        invitation, url = self.invite(trip)
+        revoke = reverse("trips:revoke_invite", args=[trip.pk, invitation.pk])
+        self.assertEqual(self.client.get(revoke).status_code, 405)
+        self.assertRedirects(self.client.post(revoke), reverse("trips:detail", args=[trip.pk]))
+
+        member = TripMember.objects.create(trip=trip, user=self.member)
+        self.assertRedirects(
+            self.client.post(reverse("trips:revoke_member", args=[trip.pk, member.pk])),
+            reverse("trips:detail", args=[trip.pk]),
+        )
+        member.refresh_from_db()
+        self.assertEqual(member.status, MemberStatus.REVOKED)
+        self.client.force_login(self.member)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        self.assertEqual(self.client.get(reverse("trips:detail", args=[trip.pk])).status_code, 404)

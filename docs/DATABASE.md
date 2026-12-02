@@ -29,4 +29,23 @@ erDiagram
     }
 ```
 
-Промежуточные таблицы групп и разрешений создаёт Django. Модели поездок появятся на этапе 3.
+Промежуточные таблицы групп и разрешений создаёт Django.
+
+## Поездки
+
+| Модель | Поля и связи |
+| --- | --- |
+| `Trip` | `title`, `origin`, `destination`, `start_date`, `end_date` описывают поездку. `planned_guests` — размер группы для расчётов. `budget_mode`, `budget` и `housing_budget` задают лимиты в BYN. `transport`, `housing_types`, `max_distance_m`, `interests` задают критерии поиска и планирования. |
+| `TripMember` | FK `trip` и `user`, роль `role`, состояние `status`. Уникальна пара поездка и пользователь. Для поездки допускается один организатор. |
+| `Invitation` | UUID `id`, FK `trip`, уникальный `token_hash` и временные метки `expires_at`, `used_at`, `revoked_at`. |
+| `Preference` | Связь 1:1 с `membership`, выбранные виды жилья `housing_types`, интересы `interests`, необязательный `personal_budget` в BYN. |
+
+```mermaid
+erDiagram
+    USER ||--o{ TRIP_MEMBER : joins
+    TRIP ||--|{ TRIP_MEMBER : includes
+    TRIP ||--o{ INVITATION : issues
+    TRIP_MEMBER ||--o| PREFERENCE : sets
+```
+
+Членство хранится в промежуточной таблице, потому что сама связь имеет роль и статус. При отзыве доступа меняется статус строки. При удалении поездки связанные строки, приглашения и предпочтения удаляются каскадно. Плановое число гостей задаётся независимо от числа аккаунтов.

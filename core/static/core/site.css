@@ -15,6 +15,7 @@ a, .link-button { color: #0c5844; }
 .content { padding-block: 2rem; }
 .panel { background: #fff; border: 1px solid #cbd9ce; border-radius: 1rem; padding: clamp(1rem, 3vw, 2rem); }
 .form-panel { max-width: 32rem; }
+.form-panel form > div { margin-block: 0 1rem; }
 h1 { margin-top: 0; line-height: 1.2; }
 
 input:not([type="hidden"]):not([type="checkbox"]), select, textarea {

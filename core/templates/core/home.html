@@ -5,7 +5,7 @@
 <section class="panel">
     <h1>Планируйте поездки по Беларуси вместе</h1>
     {% if user.is_authenticated %}
-        <a class="button" href="{% url 'accounts:profile' %}">Открыть профиль</a>
+        <a class="button" href="{% url 'trips:list' %}">Мои поездки</a>
     {% else %}
         <a class="button" href="{% url 'accounts:register' %}">Создать аккаунт</a>
     {% endif %}

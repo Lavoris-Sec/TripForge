@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Мои поездки — TripForge{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Мои поездки</h1>
+    <p><a class="button" href="{% url 'trips:create' %}">Создать поездку</a></p>
+    <ul>
+        {% for membership in memberships %}
+            <li>
+                <a href="{% url 'trips:detail' membership.trip_id %}">{{ membership.trip.title }}</a>
+                · {{ membership.trip.destination }} · {{ membership.get_role_display }}
+            </li>
+        {% empty %}
+            <li>У вас пока нет поездок.</li>
+        {% endfor %}
+    </ul>
+</section>
+{% endblock %}

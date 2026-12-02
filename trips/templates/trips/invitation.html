@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Приглашение — TripForge{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Приглашение в поездку</h1>
+    <form method="post">
+        {% csrf_token %}
+        <button type="submit">Присоединиться</button>
+    </form>
+</section>
+{% endblock %}

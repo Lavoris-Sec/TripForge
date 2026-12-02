@@ -1,3 +1,145 @@
-from django.shortcuts import render
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db import transaction
+from django.shortcuts import redirect, render
+from django.urls import reverse_lazy
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_POST, require_safe
+from django.views.generic import FormView, ListView, TemplateView
+from django.views.generic.edit import DeleteView, UpdateView
 
-# Create your views here.
+from . import services
+from .forms import PreferenceForm, TripForm
+from .models import MemberStatus, Preference, TripRole
+
+
+class TripListView(LoginRequiredMixin, ListView):
+    template_name = "trips/list.html"
+    context_object_name = "memberships"
+
+    def get_queryset(self):
+        return services.memberships_for(self.request.user).select_related("trip").order_by("-trip__start_date", "-trip_id")
+
+
+class TripCreateView(LoginRequiredMixin, FormView):
+    template_name = "trips/form.html"
+    form_class = TripForm
+
+    def form_valid(self, form):
+        trip = services.create_trip(self.request.user, form)
+        return redirect("trips:detail", pk=trip.pk)
+
+
+class OrganizerTripMixin:
+    def get_object(self, queryset=None):
+        trip_id = self.kwargs["pk"]
+        if self.request.method == "POST":
+            return services.lock_trip_for(self.request.user, trip_id, organizer=True).trip
+        return services.trip_membership(self.request.user, trip_id, organizer=True).trip
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        return super().post(request, *args, **kwargs)
+
+
+class TripUpdateView(LoginRequiredMixin, OrganizerTripMixin, UpdateView):
+    template_name = "trips/form.html"
+    form_class = TripForm
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_success_url(self):
+        return reverse_lazy("trips:detail", kwargs={"pk": self.object.pk})
+
+
+class TripDeleteView(LoginRequiredMixin, OrganizerTripMixin, DeleteView):
+    template_name = "trips/delete.html"
+    success_url = reverse_lazy("trips:list")
+    http_method_names = ["get", "post", "head", "options"]
+
+
+@never_cache
+@login_required
+@require_safe
+def trip_detail(request, pk):
+    membership = services.trip_membership(request.user, pk)
+    trip = membership.trip
+    organizer = membership.role == TripRole.ORGANIZER
+    return render(request, "trips/detail.html", {
+        "trip": trip, "organizer": organizer,
+        "invitations": services.shareable_invitations(trip) if organizer else (),
+        "memberships": trip.memberships.filter(status=MemberStatus.ACTIVE).select_related("user").order_by("role", "id"),
+    })
+
+
+@login_required
+@require_POST
+def invite(request, pk):
+    services.create_invitation(request.user, pk)
+    messages.success(request, "Приглашение создано.")
+    return redirect("trips:detail", pk=pk)
+
+
+@login_required
+@require_POST
+def revoke_invite(request, pk, invitation_id):
+    services.revoke_invitation(request.user, pk, invitation_id)
+    return redirect("trips:detail", pk=pk)
+
+
+@login_required
+@require_POST
+def revoke_member(request, pk, membership_id):
+    services.revoke_membership(request.user, pk, membership_id)
+    return redirect("trips:detail", pk=pk)
+
+
+class InvitationView(LoginRequiredMixin, TemplateView):
+    template_name = "trips/invitation.html"
+
+    @method_decorator(never_cache)
+    def dispatch(self, request, *args, **kwargs):
+        response = super().dispatch(request, *args, **kwargs)
+        response["Referrer-Policy"] = "no-referrer"
+        return response
+
+    def get(self, request, *args, **kwargs):
+        services.find_invitation(self.kwargs["token"])
+        return self.render_to_response({})
+
+    def post(self, request, *args, **kwargs):
+        trip_id, joined = services.accept_invitation(request.user, self.kwargs["token"])
+        if joined:
+            messages.success(request, "Вы присоединились к поездке.")
+        return redirect("trips:detail", pk=trip_id)
+
+
+class PreferenceView(LoginRequiredMixin, FormView):
+    template_name = "trips/preference.html"
+    form_class = PreferenceForm
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        trip_id = self.kwargs["pk"]
+        if self.request.method == "POST":
+            self.membership = services.lock_trip_for(self.request.user, trip_id)
+        else:
+            self.membership = services.trip_membership(self.request.user, trip_id)
+        preference = Preference.objects.filter(membership=self.membership).first()
+        kwargs["instance"] = preference or Preference(membership=self.membership)
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["trip"] = self.membership.trip
+        return context
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        return super().post(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        form.save()
+        messages.success(self.request, "Предпочтения сохранены.")
+        return redirect("trips:detail", pk=self.membership.trip_id)

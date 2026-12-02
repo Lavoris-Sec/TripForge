@@ -1,3 +1,109 @@
+from django.conf import settings
 from django.db import models
+from django.db.models import F, Q
 
-# Create your models here.
+
+class BudgetMode(models.TextChoices):
+    TOTAL = "total", "На всю группу"
+    PER_PERSON = "per_person", "На человека"
+
+
+class Transport(models.TextChoices):
+    CAR = "car", "Автомобиль"
+    TRAIN = "train", "Поезд"
+    BUS = "bus", "Автобус"
+    BICYCLE = "bicycle", "Велосипед"
+    OTHER = "other", "Другой"
+
+
+HOUSING_CHOICES = (
+    ("apartment", "Квартира"), ("house", "Дом"), ("room", "Комната"),
+    ("hotel", "Гостиница"), ("hostel", "Хостел"),
+)
+
+
+class Trip(models.Model):
+    title = models.CharField("Название", max_length=120)
+    origin = models.CharField("Откуда", max_length=100)
+    destination = models.CharField("Куда", max_length=100)
+    start_date = models.DateField("Дата заезда")
+    end_date = models.DateField("Дата выезда")
+    planned_guests = models.PositiveSmallIntegerField("Плановое число гостей")
+    budget_mode = models.CharField("Тип общего бюджета", max_length=12, choices=BudgetMode)
+    budget = models.DecimalField("Бюджет, BYN", max_digits=10, decimal_places=2)
+    housing_budget = models.DecimalField("Бюджет жилья, BYN", max_digits=10, decimal_places=2)
+    transport = models.CharField("Транспорт", max_length=12, choices=Transport)
+    housing_types = models.JSONField("Виды жилья", default=list, blank=True)
+    max_distance_m = models.PositiveIntegerField("Максимум между объектами, м", default=1500)
+    interests = models.CharField("Интересы группы", max_length=500, blank=True)
+    members = models.ManyToManyField(settings.AUTH_USER_MODEL, through="TripMember", related_name="trips")
+
+    class Meta:
+        ordering = ["-start_date", "-pk"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(end_date__gt=F("start_date")), name="trip_end_after_start",
+            ),
+            models.CheckConstraint(
+                condition=Q(planned_guests__gte=1, budget__gte=0, housing_budget__gte=0),
+                name="trip_valid_group_and_budgets",
+            ),
+        ]
+
+    @property
+    def total_budget(self):
+        return self.budget * self.planned_guests if self.budget_mode == BudgetMode.PER_PERSON else self.budget
+
+    def __str__(self):
+        return self.title
+
+
+class TripRole(models.TextChoices):
+    ORGANIZER = "organizer", "Организатор"
+    MEMBER = "member", "Участник"
+
+
+class MemberStatus(models.TextChoices):
+    ACTIVE = "active", "Активен"
+    REVOKED = "revoked", "Доступ отозван"
+
+
+class TripMember(models.Model):
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="memberships")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="trip_memberships")
+    role = models.CharField(max_length=12, choices=TripRole, default=TripRole.MEMBER)
+    status = models.CharField(max_length=12, choices=MemberStatus, default=MemberStatus.ACTIVE)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "user"], name="trip_unique_user"),
+            models.UniqueConstraint(
+                fields=["trip"], condition=Q(role=TripRole.ORGANIZER), name="trip_one_organizer",
+            ),
+        ]
+
+
+class Invitation(models.Model):
+    id = models.UUIDField(primary_key=True, editable=False)
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="invitations")
+    token_hash = models.CharField(max_length=64, unique=True, editable=False)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+
+class Preference(models.Model):
+    membership = models.OneToOneField(TripMember, on_delete=models.CASCADE, related_name="preference")
+    housing_types = models.JSONField("Предпочтительные виды жилья", default=list, blank=True)
+    interests = models.CharField("Что хотелось бы посетить", max_length=500, blank=True)
+    personal_budget = models.DecimalField(
+        "Личный бюджет, BYN", max_digits=10, decimal_places=2, null=True, blank=True,
+    )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(personal_budget__isnull=True) | Q(personal_budget__gte=0),
+                name="preference_valid_budget",
+            ),
+        ]

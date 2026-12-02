@@ -12,6 +12,10 @@ flowchart LR
     Account --> Form["Формы Django"]
     Account --> Templates["Шаблоны HTML"]
     Home --> Templates
+    Urls --> Trips["Представления trips"]
+    Trips --> Access["Проверки членства и операции trips.services"]
+    Access --> ORM
+    Trips --> Templates
     Form --> ORM
     Admin --> ORM["Django ORM"]
     ORM --> SQLite[("SQLite")]
@@ -24,7 +28,7 @@ flowchart LR
 | Пакет | Назначение |
 | --- | --- |
 | `accounts` | Пользователь, регистрация, сеанс и профиль |
-| `trips` | Каркас для поездок, участников и ролей |
+| `trips` | Поездки, членство, приглашения и предпочтения |
 | `accommodations` | Каркас для предложений и комбинаций размещения |
 | `core` | Главная страница и общие элементы |
 | `providers` | Контракт и нормализация предложений, кеш и терминальный Search Lab |
