@@ -13,7 +13,12 @@
     {% elif enabled %}
         {% if code %}
             <p>Отправьте команду в личном чате с ботом. Код действует 10 минут.</p>
-            <p><code>/link {{ code }}</code></p>
+            <label for="telegram-link-command">Команда для бота</label>
+            <div class="copy-command">
+                <input id="telegram-link-command" type="text" value="/link {{ code }}" readonly spellcheck="false">
+                <button type="button" data-copy-command hidden>Скопировать команду</button>
+            </div>
+            <p id="telegram-copy-status" role="status"></p>
         {% endif %}
         <form method="post" action="{% url 'telegram_bot:code' %}">
             {% csrf_token %}

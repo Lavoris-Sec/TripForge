@@ -47,7 +47,9 @@ def consume_code(code, telegram_id):
     if not re.fullmatch(r"[a-f0-9]{24}", code):
         raise ValueError(INVALID_CODE)
     record = TelegramLinkCode.objects.filter(digest=_digest(code)).first()
-    if record is None or not constant_time_compare(code, _code(record)):
+    # The digest verifies the issued code across web and bot processes.
+    # Expiry, revocation and one-time use are enforced by the database.
+    if record is None:
         raise ValueError(INVALID_CODE)
     try:
         with transaction.atomic():

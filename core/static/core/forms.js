@@ -27,6 +27,23 @@ document.addEventListener("submit", (event) => {
 
 window.addEventListener("pageshow", resetPendingForms);
 
+const copyCommand = document.querySelector("[data-copy-command]");
+if (copyCommand) {
+    const command = document.getElementById("telegram-link-command");
+    const status = document.getElementById("telegram-copy-status");
+    copyCommand.hidden = false;
+    copyCommand.addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(command.value);
+            status.textContent = "Команда скопирована.";
+        } catch {
+            command.focus();
+            command.select();
+            status.textContent = "Команда выделена. Нажмите Ctrl+C или выберите «Копировать».";
+        }
+    });
+}
+
 const calendarFields = 'input[type="date"], input[type="datetime-local"]';
 
 function validateCalendar(field) {

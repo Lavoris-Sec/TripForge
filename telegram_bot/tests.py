@@ -40,6 +40,9 @@ class TelegramTests(TestCase):
         code = linking.active_code(self.user)
         self.assertEqual(len(code), 24)
         self.assertNotEqual(TelegramLinkCode.objects.get().digest, code)
+        profile = self.client.get(reverse("telegram_bot:profile"))
+        self.assertContains(profile, f'value="/link {code}"')
+        self.assertContains(profile, "data-copy-command")
         linking.consume_code(code, 101)
         self.assertIsNone(linking.active_code(self.user))
         with self.assertRaises(ValueError):
@@ -56,6 +59,13 @@ class TelegramTests(TestCase):
         with self.assertRaises(ValueError):
             linking.consume_code(code, 101)
         self.assertFalse(TelegramLink.objects.exists())
+
+    def test_bot_accepts_issued_code_under_a_different_process_key(self):
+        linking.issue_code(self.user)
+        code = linking.active_code(self.user)
+        with override_settings(SECRET_KEY="test-bot-process-key"):
+            linking.consume_code(code, 101)
+        self.assertTrue(TelegramLink.objects.filter(user=self.user, telegram_id=101).exists())
 
     def test_commands_and_delivery_respect_revoked_membership(self):
         TelegramLink.objects.create(user=self.user, telegram_id=101)

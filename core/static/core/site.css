@@ -82,6 +82,9 @@ button[aria-disabled="true"] { opacity: .7; cursor: progress; }
 .helptext { display: block; font-size: .9rem; }
 .errorlist { color: #982015; }
 .trip-map { height: min(60vh, 30rem); border-radius: .6rem; }
+.copy-command { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.copy-command input { flex: 1 1 19rem; min-width: 0; font-family: monospace; }
+.copy-command [hidden] { display: none; }
 table { border-collapse: collapse; width: 100%; }
 th, td { padding: .55rem; border-bottom: 1px solid #cbd9ce; text-align: start; }
 :focus-visible { outline: 3px solid #065fc5; outline-offset: 3px; }
