@@ -5,19 +5,26 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from decimal import Decimal
+from itertools import combinations
 
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 
-from accommodations.engine import select_plans
+from accommodations.engine import distinct_web_units, haversine_m, select_plans
 from providers import evidence, gemini, prompts, tavily
 from providers.address import AddressResolver
 from providers.contracts import Availability, Diagnostic, PriceUnit, SearchResult
 from providers.exchange import rub_rate
 
-HOUSING_DOMAINS = ("travel.kufar.by", "realt.by", "nochy.by", "posutki.by", "sutochno.ru", "kvartirka.com")
+from .models import PipelineRun
+
+HOUSING_DOMAINS = (
+    "travel.kufar.by", "realt.by", "nochy.by", "posutki.by", "sutochno.ru", "kvartirka.com",
+    "kvartiranasutki.by", "check-in.by", "staybook.by",
+)
 GEMINI_BATCH = 4
+MODE_TARGETS = {PipelineRun.Mode.FAST: 1, PipelineRun.Mode.BALANCED: 3, PipelineRun.Mode.EXTENDED: 5}
 NUMERIC_HINTS = {
     "planned_guests": (r"(?:нас|гостей|участников|человек)\s*[:=]?\s*(\d+)",
                        r"(\d+)\s*(?:гост\w*|участник\w*|человек\w*)"),
@@ -44,7 +51,7 @@ def _queries(trip):
     interests = " ".join(word for word in re.findall(r"[\w-]+", trip.interests)
                          if not any(character.isdigit() for character in word))[:110]
     dates = f"{trip.start_date:%d.%m.%Y} — {trip.end_date:%d.%m.%Y}"
-    sizes = range(max(1, trip.planned_guests - 3), trip.planned_guests + 1)
+    sizes = range(2, 6) if 5 <= trip.planned_guests <= 10 else range(max(1, trip.planned_guests - 3), trip.planned_guests + 1)
     alternatives = " OR ".join(f'"{size} {"гостя" if 2 <= size <= 4 else "гостей"}"' for size in sizes)
     housing = f"{destination} Беларусь посуточно квартира отдельное объявление цена за сутки и вместимость"
     focused = f'{destination} отдельное объявление квартира посуточно "за сутки" "улица" ({alternatives})'
@@ -65,12 +72,13 @@ def _selection(trip, criteria, records):
                         housing_types=tuple(trip.housing_types), max_objects=settings.TRIPFORGE_MAX_LODGINGS)
 
 
-def _inspect(criteria, hits, proposed, locator, rate):
+def _inspect(trip, criteria, hits, proposed, locator, rate):
     listings, places, deals, cards = [], [], [], []
     for key, (hit, topics) in hits.items():
         card, listing, place, deal = evidence.verify_hit(criteria, hit, topics, proposed.get(key, {}), rub_rate=rate)
         if listing:
-            if listing.availability != Availability.UNAVAILABLE:
+            nights = (criteria.check_out - criteria.check_in).days if listing.price_unit == PriceUnit.NIGHT else 1
+            if listing.availability != Availability.UNAVAILABLE and listing.price * nights + (listing.fees or 0) <= trip.housing_budget:
                 listing, source = locator.resolve(listing)
                 if source:
                     card.update(latitude=float(listing.latitude), longitude=float(listing.longitude), coordinate_source=source)
@@ -83,6 +91,58 @@ def _inspect(criteria, hits, proposed, locator, rate):
         if deal:
             deals.append(deal)
     return listings, places, deals, cards
+
+
+def _neighborhood(cards, city, searched):
+    """Use a verified address as a search hint. Only the engine checks the actual distance."""
+    ready = [card for card in cards if card.get("classification") in {"confirmed", "preliminary"} and card.get("address")]
+    ready.sort(key=lambda card: (card["latitude"] is None, Decimal(card.get("price_byn") or card["price"]), -card["capacity"]))
+    for card in ready:
+        parts = card["address"].split(",")
+        street_part = parts[0]
+        if len(parts) > 1 and evidence.location_matches(city, street_part):
+            street_part = parts[1]
+        street = " ".join(re.findall(r"[^\W\d]+", street_part))[:75]
+        if not street or street.casefold() in searched:
+            continue
+        searched.add(street.casefold())
+        district = card.get("district") or ""
+        phrase = f'{city} "{street}" {district} квартиры рядом посуточно 2 гостя 3 гостя 4 гостя 5 гостей адрес цена за ночь'
+        return "housing", phrase, HOUSING_DOMAINS, True
+    return None
+
+
+def _stay_cost(listing, criteria):
+    period = (criteria.check_out - criteria.check_in).days if listing.price_unit == PriceUnit.NIGHT else 1
+    return listing.price * period + (listing.fees or Decimal(0))
+
+
+def _pair_statistics(trip, criteria, listings):
+    candidates = [
+        item for item in listings if item.availability != Availability.UNAVAILABLE
+        and (not trip.housing_types or item.type in trip.housing_types)
+        and _stay_cost(item, criteria) <= trip.housing_budget
+    ]
+    checks = {"pairs_with_seats": 0, "pairs_within_budget": 0, "pairs_with_coordinates": 0,
+              "ambiguous_pairs": 0, "pairs_within_distance": 0}
+    for first, second in combinations(candidates, 2):
+        if first.capacity + second.capacity < criteria.guests:
+            continue
+        checks["pairs_with_seats"] += 1
+        if _stay_cost(first, criteria) + _stay_cost(second, criteria) > trip.housing_budget:
+            continue
+        checks["pairs_within_budget"] += 1
+        if None in (first.latitude, first.longitude, second.latitude, second.longitude):
+            continue
+        checks["pairs_with_coordinates"] += 1
+        if not distinct_web_units(first, second):
+            checks["ambiguous_pairs"] += 1
+            continue
+        distance = haversine_m((float(first.latitude), float(first.longitude)),
+                               (float(second.latitude), float(second.longitude)))
+        if distance <= trip.max_distance_m:
+            checks["pairs_within_distance"] += 1
+    return checks
 
 
 def _refinement(cards, city):
@@ -110,9 +170,7 @@ def _report(trip, criteria, usage, cards, listings, plans):
             reason = "Для расчёта не хватает подтверждённой цены в BYN, периода оплаты или вместимости."
         elif trip.housing_types and listing.type not in trip.housing_types:
             reason = "Тип жилья не входит в параметры поездки."
-        elif listing.price * ((criteria.check_out - criteria.check_in).days if listing.price_unit == PriceUnit.NIGHT else 1) + (
-            listing.fees or Decimal(0)
-        ) > trip.housing_budget:
+        elif _stay_cost(listing, criteria) > trip.housing_budget:
             reason = "Стоимость одного объекта превышает бюджет жилья."
         elif listing.capacity < criteria.guests and listing.latitude is None:
             reason = "Нужны дополнительные квартиры, а расстояние до этого объекта проверить невозможно."
@@ -124,19 +182,31 @@ def _report(trip, criteria, usage, cards, listings, plans):
         "capacity_known": sum(card["capacity"] is not None for card in lodging),
         "located": sum(card["latitude"] is not None for card in lodging),
         "eligible": sum(listing.availability != Availability.UNAVAILABLE for listing in listings),
-        "combinations": len(plans),
+        "combinations": len(plans), "multi_object_combinations": sum(len(plan.listings) > 1 for plan in plans),
+        **_pair_statistics(trip, criteria, listings),
     }
 
 
-def discover(trip, criteria, *, locator=None, continuation=False):
+def _enough(plans, mode, guests):
+    return len(plans) >= MODE_TARGETS[mode] and (
+        mode == PipelineRun.Mode.FAST or not 5 <= guests <= 10 or any(len(plan.listings) > 1 for plan in plans)
+    )
+
+
+def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, continuation=False):
     if not settings.TRIPFORGE_INTELLIGENCE_ENABLED:
         return Discoveries(SearchResult())
     if not settings.TAVILY_API_KEY:
         return Discoveries(SearchResult(diagnostics=(Diagnostic("Tavily", "disabled", "Ключ Tavily не настроен."),)))
     locator = locator or AddressResolver()
     hits, diagnostics = {}, []
-    usage = tavily.Usage()
+    credit_limit = 10 if mode == PipelineRun.Mode.EXTENDED or continuation else 8
+    group = 5 <= criteria.guests <= 10
+    usage = tavily.Usage(max_credits=credit_limit - (1 if group and mode != PipelineRun.Mode.FAST else 0))
     extracted_ids = set()
+    searched_streets = set()
+    discovered_links = {}
+    extracted_catalogs = set()
     rate = None
     rate_checked = False
     blocked = False
@@ -147,16 +217,17 @@ def discover(trip, criteria, *, locator=None, continuation=False):
             "housing" in topics and re.search(r"₽|\bRUB\b", hit.text) for hit, topics in hits.values()
         ):
             rate, rate_checked = rub_rate(), True
-        return _inspect(criteria, hits, {}, locator, rate)
+        return _inspect(trip, criteria, hits, {}, locator, rate)
 
-    def query(step, depth="basic"):
+    def query(step, depth="basic", *, country=None):
         nonlocal blocked
         if blocked:
             return
         topic, request, domains, prefer = step
         try:
             found = tavily.search(trip.pk, request, domains=domains, prefer_domains=prefer,
-                                  depth=depth, usage=usage, max_results=6 if topic == "activities" else 10)
+                                  depth=depth, country=country, usage=usage,
+                                  max_results=6 if topic == "activities" else 10)
         except tavily.SearchUnavailable as error:
             diagnostics.append(Diagnostic("Tavily", "unavailable", str(error)))
             blocked = error.stop
@@ -168,7 +239,7 @@ def discover(trip, criteria, *, locator=None, continuation=False):
                 previous = hit
             hits[key] = (previous, topics | {topic})
 
-    def enrich(cards):
+    def enrich(cards, *, include_catalog=False):
         nonlocal blocked
         if blocked:
             return
@@ -179,10 +250,20 @@ def discover(trip, criteria, *, locator=None, continuation=False):
             and addresses[hit.url].get("classification") != "confirmed"
         ]
         candidates.sort(key=lambda pair: (
+            pair[0] not in discovered_links,
+            not any(street in (pair[1].title + " " + discovered_links.get(pair[0], "")).casefold()
+                    for street in searched_streets),
             not bool(re.search(r"/\d{4,}/?$", pair[1].url.split("?")[0])),
             addresses[pair[1].url]["price"] is None, addresses[pair[1].url]["capacity"] is None,
         ))
         targets = candidates[:5]
+        if include_catalog and not extracted_catalogs:
+            catalog = next((
+                (key, hit) for key, (hit, topics) in hits.items() if "housing" in topics and evidence.is_catalog(hit)
+                and re.search(r"https?://(?:[a-z-]+\.sutochno\.ru|travel\.kufar\.by)/", hit.url)
+            ), None)
+            if catalog:
+                targets = [catalog, *targets[:4]]
         if not targets:
             return
         try:
@@ -195,61 +276,123 @@ def discover(trip, criteria, *, locator=None, continuation=False):
         for hit in found:
             key = tavily.listing_identity(hit.url)
             hits[key] = (hit, hits[key][1])
+            if evidence.is_catalog(hit):
+                extracted_catalogs.add(key)
+            for url, label, hint in hit.linked_listings:
+                identity = tavily.listing_identity(url)
+                if identity not in hits and len(discovered_links) < 16:
+                    hits[identity] = (tavily.SearchHit(url, label, "", hit.fetched_at), {"housing"})
+                    discovered_links[identity] = hint
 
     primary, leisure, focused, dated, capacity = _queries(trip)
     query(primary)
     query(leisure)
     records, _, _, cards = unpack()
-    if not _selection(trip, criteria, records).plans:
-        query(focused)
+    plans = _selection(trip, criteria, records).plans
+    for step in (focused, capacity, dated):
+        if blocked or (_enough(plans, mode, criteria.guests) and not continuation):
+            break
+        if group and len(searched_streets) < (2 if continuation else 1):
+            adjacent = _neighborhood(cards, criteria.city, searched_streets)
+            if adjacent:
+                query(adjacent, country="belarus")
+                records, _, _, cards = unpack()
+                plans = _selection(trip, criteria, records).plans
+                if _enough(plans, mode, criteria.guests) and not continuation:
+                    break
+        query(step)
         records, _, _, cards = unpack()
-    if not _selection(trip, criteria, records).plans:
-        query(dated)
-        query(capacity)
+        plans = _selection(trip, criteria, records).plans
+    if not blocked and (continuation or not _enough(plans, mode, criteria.guests)):
+        enrich(cards, include_catalog=group and (mode == PipelineRun.Mode.EXTENDED or continuation))
         records, _, _, cards = unpack()
-        enrich(cards)
-        records, _, _, cards = unpack()
-    if not _selection(trip, criteria, records).plans:
-        refinement = _refinement(cards, criteria.city)
+        plans = _selection(trip, criteria, records).plans
+        if discovered_links and not _enough(plans, mode, criteria.guests):
+            enrich(cards)
+            records, _, _, cards = unpack()
+            plans = _selection(trip, criteria, records).plans
+    if not blocked and (continuation or not _enough(plans, mode, criteria.guests)):
+        area = _neighborhood(cards, criteria.city, searched_streets) if group else None
+        refinement = area or _refinement(cards, criteria.city)
         if refinement:
-            query(refinement)
+            query(refinement, country="belarus" if area else None)
         records, _, _, cards = unpack()
-        if not _selection(trip, criteria, records).plans:
-            if continuation:
-                enrich(cards)
-            else:
-                query(("housing", f"{capacity[1]} отдельные карточки с адресом", HOUSING_DOMAINS, True),
-                      depth="advanced")
+        plans = _selection(trip, criteria, records).plans
+    if not blocked and (continuation or not _enough(plans, mode, criteria.guests)):
+        if mode == PipelineRun.Mode.EXTENDED or not plans:
+            qualifier = "похожие объявления тот же район" if continuation else "отдельные карточки с адресом"
+            query(("housing", f"{capacity[1]} {qualifier}", HOUSING_DOMAINS, True), depth="advanced")
+        records, _, _, cards = unpack()
+        if mode == PipelineRun.Mode.EXTENDED or continuation:
+            enrich(cards)
             records, _, _, cards = unpack()
     if not hits:
+        usage.max_credits = credit_limit
         return Discoveries(SearchResult(diagnostics=tuple(diagnostics) or (
             Diagnostic("Tavily", "empty", "Поиск не вернул ссылок."),)),
             stats=_report(trip, criteria, usage, cards, records, ()))
     proposed = {}
-    candidates = [(key, hit, topics) for key, (hit, topics) in hits.items()
-                  if "activities" in topics or not evidence.is_catalog(hit)]
-    for offset in range(0, len(candidates), GEMINI_BATCH):
-        batch = candidates[offset:offset + GEMINI_BATCH]
-        urls = {hit.url: key for key, hit, _ in batch}
-        try:
-            parsed = gemini.structured(*prompts.search_prompt(criteria, [(hit, topics) for _, hit, topics in batch]))
-            if not isinstance(parsed, dict) or not isinstance(parsed.get("items"), list):
-                raise gemini.GeminiUnavailable("Формат Gemini не соответствует схеме.")
-            proposed.update({
-                urls[row["url"]]: row for row in parsed["items"][:GEMINI_BATCH]
-                if isinstance(row, dict) and isinstance(row.get("url"), str) and row["url"] in urls
-            })
-        except gemini.GeminiUnavailable as error:
-            diagnostics.append(Diagnostic("Gemini", "fallback", f"{error} Применены правила разбора исходного текста."))
-            break
-    listings, places, deals, cards = _inspect(criteria, hits, proposed, locator, rate)
+    gemini_budget = gemini.RequestBudget()
+    considered = set()
+    gemini_stopped = False
+
+    def structure():
+        nonlocal gemini_stopped
+        if gemini_stopped:
+            return
+        candidates = [
+            (key, hit, topics) for key, (hit, topics) in hits.items()
+            if (key, hit.fetched_at) not in considered and ("activities" in topics or not evidence.is_catalog(hit))
+        ]
+        for offset in range(0, len(candidates), GEMINI_BATCH):
+            batch = candidates[offset:offset + GEMINI_BATCH]
+            urls = {hit.url: key for key, hit, _ in batch}
+            considered.update((key, hit.fetched_at) for key, hit, _ in batch)
+            try:
+                parsed = gemini.structured(*prompts.search_prompt(criteria, [(hit, topics) for _, hit, topics in batch]),
+                                           budget=gemini_budget)
+                if not isinstance(parsed, dict) or not isinstance(parsed.get("items"), list):
+                    raise gemini.GeminiUnavailable("Формат Gemini не соответствует схеме.")
+                proposed.update({
+                    urls[row["url"]]: row for row in parsed["items"][:GEMINI_BATCH]
+                    if isinstance(row, dict) and isinstance(row.get("url"), str) and row["url"] in urls
+                })
+            except gemini.GeminiUnavailable as error:
+                diagnostics.append(Diagnostic("Gemini", "fallback", f"{error} Применены правила разбора исходного текста."))
+                gemini_stopped = True
+                break
+
+    structure()
+    listings, places, deals, cards = _inspect(trip, criteria, hits, proposed, locator, rate)
     plans = _selection(trip, criteria, listings).plans
+    usage.max_credits = credit_limit
+    if group and not blocked and (continuation or not _enough(plans, mode, criteria.guests)):
+        adjacent = _neighborhood(cards, criteria.city, searched_streets)
+        if adjacent:
+            query(adjacent, country="belarus")
+            unpack()  # Refresh the exchange rate if the new results introduce RUB.
+            structure()
+            listings, places, deals, cards = _inspect(trip, criteria, hits, proposed, locator, rate)
+            plans = _selection(trip, criteria, listings).plans
+        if not _enough(plans, mode, criteria.guests) and mode == PipelineRun.Mode.EXTENDED and usage.reserved < credit_limit:
+            enrich(cards, include_catalog=not extracted_catalogs)
+            unpack()
+            structure()
+            listings, places, deals, cards = _inspect(trip, criteria, hits, proposed, locator, rate)
+            plans = _selection(trip, criteria, listings).plans
     diagnostics.append(Diagnostic(
         "Tavily", "ok", f"Ссылок: {len(cards)}. Оценок жилья для расчёта: {len(listings)}. "
         f"Мест: {len(places)}. Акций с подтверждённым сроком: {len(deals)}.",
     ))
     return Discoveries(SearchResult(records=tuple(listings), diagnostics=tuple(diagnostics)),
-                       tuple(places), tuple(deals), tuple(cards), _report(trip, criteria, usage, cards, listings, plans))
+                       tuple(places), tuple(deals), tuple(cards), {
+                           **_report(trip, criteria, usage, cards, listings, plans),
+                           "neighborhood_queries": len(searched_streets),
+                           "catalog_links": len(discovered_links),
+                           "gemini_requests": gemini_budget.used,
+                           "gemini_failures": gemini_budget.failures,
+                           "gemini_models": sorted(gemini_budget.successful_models),
+                       })
 
 
 def describe(user, description, form):

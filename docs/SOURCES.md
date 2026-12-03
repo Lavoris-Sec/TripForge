@@ -1,5 +1,11 @@
 # Источники Search Lab
 
+## Уточнение географии и доступности Gemini
+
+- Tavily Search принимает `country=belarus` как подсказку ранжированию. Координаты центра и радиус для поиска карточек в этом контракте отсутствуют. TripForge добавляет в текст запроса улицу и известный район, затем отдельно проверяет расстояния между домами. Поиск остаётся открытым для других доменов. [Параметры Tavily Search](https://docs.tavily.com/documentation/api-reference/endpoint/search)
+- Photon получает область вокруг города и варианты написания улицы. В Гродно контрольный запрос к Photon подтвердил соответствие «улица Максима Горького» и «вуліца Максіма Горкага» для домов 52, 63 и 65. Если найдено несколько точек одного адреса, принимаются близкие результаты, соответствующие стране, городу, улице и номеру дома. Успешная адресная проверка кешируется на сутки, результат отсутствия подходящего адреса — на 30 минут. [Документация Photon](https://github.com/komoot/photon/blob/master/docs/api-v1.md)
+- Обе модели Gemini Flash-Lite документированы для текстового Free Tier и структурированного вывода. HTTP 503 в проверке соответствовал временной недоступности модели. Успешное переключение на 3.5 наблюдалось в живых вызовах. Таймауты учитываются отдельно. [Документация Gemini 3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite) · [Тарифы](https://ai.google.dev/gemini-api/docs/pricing) · [Ошибки Gemini](https://ai.google.dev/gemini-api/docs/troubleshooting)
+
 ## Уточнение карточек и координат
 
 - Tavily Search Basic и Advanced расходуют соответственно 1 и 2 кредита. Официальный Extract возвращает Markdown или очищенный текст. Для Basic стоимость составляет 1 кредит за 5 успешных извлечений, для Advanced — 2. TripForge использует Basic Extract и запрашивает до 5 известных публичных URL за вызов. Поле `usage.credits` может быть равно 0, пока у поставщика не накопилось 5 успешных извлечений. [Search](https://docs.tavily.com/documentation/api-reference/endpoint/search) · [Extract](https://docs.tavily.com/documentation/api-reference/endpoint/extract)

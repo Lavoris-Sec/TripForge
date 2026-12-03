@@ -111,6 +111,11 @@ class Preference(models.Model):
 
 
 class PipelineRun(models.Model):
+    class Mode(models.TextChoices):
+        FAST = "fast", "Быстрый"
+        BALANCED = "balanced", "Сбалансированный"
+        EXTENDED = "extended", "Расширенный"
+
     class Status(models.TextChoices):
         RUNNING = "running", "Выполняется"
         COMPLETE = "complete", "Готово"
@@ -119,6 +124,7 @@ class PipelineRun(models.Model):
 
     trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="pipeline_runs")
     status = models.CharField(max_length=8, choices=Status, default=Status.RUNNING)
+    search_mode = models.CharField(max_length=8, choices=Mode, default=Mode.BALANCED)
     started_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)
     stages = models.JSONField(default=list, blank=True)
@@ -137,7 +143,7 @@ class PipelineRun(models.Model):
 
 
 class SearchCounter(models.Model):
-    """Reserve Tavily credits across workers before issuing a Search request."""
+    """Reserve provider quota across workers before issuing a network request."""
 
     key = models.CharField(max_length=32, primary_key=True)
     used = models.PositiveIntegerField(default=0)

@@ -25,7 +25,8 @@
         <form method="post" action="{% url 'trips:generate' trip.pk %}" data-pending
               data-pipeline-status="{% url 'trips:pipeline_status' trip.pk %}">
             {% csrf_token %}
-            {% if pipeline_run.search_stats and not pipeline_run.search_stats.combinations %}
+            {{ mode_form.as_div }}
+            {% if pipeline_run.search_stats and pipeline_run.status != "running" %}
                 <input type="hidden" name="continue_search" value="1">
                 <button type="submit">Продолжить поиск</button>
             {% else %}

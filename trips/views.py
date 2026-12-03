@@ -14,8 +14,8 @@ from collaboration.services import notify_trip
 from providers.gemini import GeminiUnavailable
 
 from . import intelligence, pipeline, services
-from .forms import PreferenceForm, TripDescriptionForm, TripForm
-from .models import MemberStatus, Preference, TripRole
+from .forms import HousingModeForm, PreferenceForm, TripDescriptionForm, TripForm
+from .models import MemberStatus, PipelineRun, Preference, TripRole
 
 
 class TripListView(LoginRequiredMixin, ListView):
@@ -30,10 +30,16 @@ class TripCreateView(LoginRequiredMixin, FormView):
     template_name = "trips/form.html"
     form_class = TripForm
 
+    def get_context_data(self, **kwargs):
+        return super().get_context_data(mode_form=HousingModeForm(self.request.POST or None), **kwargs)
+
     def form_valid(self, form):
+        mode_form = HousingModeForm(self.request.POST)
+        if not mode_form.is_valid():
+            return self.form_invalid(form)
         trip = services.create_trip(self.request.user, form)
         if self.request.POST.get("generate") == "1":
-            pipeline.generate(self.request.user, trip.pk)
+            pipeline.generate(self.request.user, trip.pk, mode=mode_form.cleaned_data["search_mode"])
         return redirect("trips:detail", pk=trip.pk)
 
 
@@ -50,6 +56,7 @@ class TripDescriptionView(LoginRequiredMixin, FormView):
             return self.form_invalid(form)
         return render(self.request, "trips/form.html", {
             "form": TripForm(initial={"max_distance_m": None, **initial}), "from_description": True,
+            "mode_form": HousingModeForm(),
         })
 
 
@@ -93,9 +100,11 @@ def trip_detail(request, pk):
     membership = services.trip_membership(request.user, pk)
     trip = membership.trip
     organizer = membership.role == TripRole.ORGANIZER
+    latest = trip.pipeline_runs.first()
     return render(request, "trips/detail.html", {
         "trip": trip, "organizer": organizer,
-        "pipeline_run": trip.pipeline_runs.first(),
+        "pipeline_run": latest,
+        "mode_form": HousingModeForm(initial={"search_mode": latest.search_mode if latest else PipelineRun.Mode.BALANCED}),
         "invitations": services.shareable_invitations(trip) if organizer else (),
         "memberships": trip.memberships.filter(status=MemberStatus.ACTIVE).select_related("user").order_by("role", "id"),
     })
@@ -112,8 +121,14 @@ def pipeline_status(request, pk):
 @login_required
 @require_POST
 def generate_trip(request, pk):
+    services.trip_membership(request.user, pk, organizer=True)
+    mode_form = HousingModeForm(request.POST)
+    if not mode_form.is_valid():
+        messages.error(request, "Выберите один из доступных режимов поиска.")
+        return redirect("trips:detail", pk=pk)
     try:
-        pipeline.generate(request.user, pk, continuation=request.POST.get("continue_search") == "1")
+        pipeline.generate(request.user, pk, mode=mode_form.cleaned_data["search_mode"],
+                          continuation=request.POST.get("continue_search") == "1")
     except ValueError as error:
         messages.warning(request, str(error))
     return redirect("trips:detail", pk=pk)

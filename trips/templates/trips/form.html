@@ -11,6 +11,7 @@
     <form method="post" {% if from_description %}action="{% url 'trips:create' %}"{% endif %} data-pending>
         {% csrf_token %}
         {{ form.as_div }}
+        {% if mode_form %}{{ mode_form.as_div }}{% endif %}
         <p class="nav-links">
             <button type="submit">Сохранить</button>
             {% if not object %}<button type="submit" name="generate" value="1">Сформировать путешествие</button>{% endif %}

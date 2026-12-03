@@ -10,7 +10,7 @@
             </p>
             <p>{% if card.price != None %}{{ card.price }} {{ card.currency }}{% else %}цена неизвестна{% endif %}
                 {% if card.unit == "night" %} за ночь{% elif card.unit == "stay" %} за проживание{% endif %}
-                {% if card.group_price %} · {{ card.group_price }} {{ card.currency }} за группу с доплатой{% endif %}
+                {% if card.group_price %} · {{ card.group_price }} {{ card.currency }} с доплатой за {{ card.capacity }} чел.{% endif %}
                 {% if card.price_byn %} · ориентировочно {{ card.price_byn }} BYN по курсу НБРБ{% endif %}
                 · {% if card.capacity %}до {{ card.capacity }} чел.{% else %}вместимость неизвестна{% endif %}
                 {% if card.availability == "available" %}· источник указал доступность

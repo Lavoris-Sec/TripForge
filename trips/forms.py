@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from core.form_fields import CalendarDateField
 
-from .models import HOUSING_CHOICES, BudgetMode, Preference, Trip
+from .models import HOUSING_CHOICES, BudgetMode, PipelineRun, Preference, Trip
 
 
 class TripForm(forms.ModelForm):
@@ -68,6 +68,14 @@ class TripForm(forms.ModelForm):
 
 class TripDescriptionForm(forms.Form):
     description = forms.CharField(label="Описание поездки", max_length=2000, widget=forms.Textarea(attrs={"rows": 6}))
+
+
+class HousingModeForm(forms.Form):
+    search_mode = forms.ChoiceField(label="Режим поиска жилья", choices=PipelineRun.Mode.choices,
+                                   initial=PipelineRun.Mode.BALANCED, required=False)
+
+    def clean_search_mode(self):
+        return self.cleaned_data["search_mode"] or PipelineRun.Mode.BALANCED
 
 
 class PreferenceForm(forms.ModelForm):

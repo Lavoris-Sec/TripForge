@@ -10,9 +10,10 @@ MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 class ProviderResponseError(Exception):
     """Transport failure with optional HTTP status and no request data."""
 
-    def __init__(self, status=None, reason="invalid_response"):
+    def __init__(self, status=None, reason="invalid_response", *, retry_after=None):
         self.status = status
         self.reason = reason
+        self.retry_after = retry_after
         super().__init__(f"HTTP {status}" if status is not None else "Provider unavailable")
 
 
@@ -29,7 +30,10 @@ def fetch_json(method, url, *, timeout, params=None, headers=None, form=None, pa
                     content.extend(chunk)
         return json.loads(content)
     except httpx.HTTPStatusError as error:
-        raise ProviderResponseError(error.response.status_code) from None
+        delay = error.response.headers.get("Retry-After", "")
+        raise ProviderResponseError(error.response.status_code,
+                                    retry_after=int(delay) if delay.isascii() and delay.isdigit()
+                                    and len(delay) < 6 else None) from None
     except httpx.TimeoutException:
         raise ProviderResponseError(reason="timeout") from None
     except httpx.RequestError:

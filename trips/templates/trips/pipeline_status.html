@@ -8,6 +8,7 @@
             <p><a href="{% url 'accommodations:results' trip.pk pipeline_run.housing_search_id %}">Предложения и источники жилья</a></p>
         {% endif %}
         {% if pipeline_run.search_stats %}
+            <p>Режим {{ pipeline_run.get_search_mode_display|lower }}. Результаты рассчитаны по проверенной выборке.</p>
             {% with stats=pipeline_run.search_stats %}
                 <p>Поисковых запросов {{ stats.search_requests }}, запросов Extract {{ stats.extract_requests }}.
                     Кредитов по ответам Tavily {{ stats.reported }}, зарезервировано {{ stats.reserved }}.
@@ -16,6 +17,12 @@
                 </p>
                 <p>Уникальных объявлений {{ stats.unique_listings }}. С ценой {{ stats.priced }},
                     с вместимостью {{ stats.capacity_known }}, с координатами {{ stats.located }}.</p>
+                {% if stats.multi_object_combinations != None %}
+                    <p>Вариантов из нескольких объектов {{ stats.multi_object_combinations }}.
+                        Пар с нужным числом мест {{ stats.pairs_with_seats }},
+                        из них в бюджете {{ stats.pairs_within_budget }}.
+                        Уложились в ограничение расстояния {{ stats.pairs_within_distance }}.</p>
+                {% endif %}
             {% endwith %}
         {% endif %}
         {% if pipeline_run.budget %}

@@ -87,8 +87,9 @@ def _geocode_housing(run, result, locator):
 
 
 def _discover(run, trip, criteria, coordinates, interests, *, continuation):
-    locator = AddressResolver(locate=geocode)
-    web = intelligence.discover(trip, criteria, locator=locator, continuation=continuation)
+    group = 5 <= criteria.guests <= 10
+    locator = AddressResolver(locate=geocode, max_addresses=10 if group else 6, max_photon=5 if group else 2)
+    web = intelligence.discover(trip, criteria, locator=locator, mode=run.search_mode, continuation=continuation)
     try:
         result, sights = trip_discovery(criteria, coordinates, interests)
     except RoutingUnavailable as error:
@@ -204,6 +205,7 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result,
         choices = list(enumerate(run.housing_search.plans))
         preferred = min(choices, key=lambda pair: (
             not (pair[1]["verified_availability"] and not pair[1]["estimated_price"]),
+            5 <= trip.planned_guests <= 10 and run.search_mode != PipelineRun.Mode.FAST and len(pair[1]["items"]) < 2,
             "balanced" not in pair[1]["labels"], pair[0],
         ))[0]
         plan = housing.save_plan(user, trip.pk, run.housing_search.pk, preferred, notify=False)
@@ -230,7 +232,9 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result,
             else PipelineRun.Status.COMPLETE)
 
 
-def generate(user, trip_id, *, continuation=False):
+def generate(user, trip_id, *, mode=PipelineRun.Mode.BALANCED, continuation=False):
+    if mode not in PipelineRun.Mode.values:
+        raise ValueError("Неизвестный режим поиска жилья.")
     with transaction.atomic():
         trip = lock_trip_for(user, trip_id, organizer=True).trip
         if trip.is_demo:
@@ -241,7 +245,7 @@ def generate(user, trip_id, *, continuation=False):
                 return previous
             _step(previous, "Сохранение", "error", "Время ожидания предыдущего запуска истекло.")
             _finish(previous, PipelineRun.Status.FAILED)
-        run = PipelineRun.objects.create(trip=trip)
+        run = PipelineRun.objects.create(trip=trip, search_mode=mode)
         trip_snapshot = _trip_inputs(trip)
         old_journey = Journey.objects.filter(trip=trip).first()
         journey_inputs = _journey_inputs(trip, old_journey)

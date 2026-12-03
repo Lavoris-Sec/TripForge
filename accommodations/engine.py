@@ -1,5 +1,6 @@
 """Bounded accommodation search. This module has no Django or network dependencies."""
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import lru_cache
@@ -35,6 +36,17 @@ def haversine_m(first: tuple[float, float], second: tuple[float, float]) -> floa
     lat2, lon2 = map(radians, second)
     term = sin((lat2 - lat1) / 2) ** 2 + cos(lat1) * cos(lat2) * sin((lon2 - lon1) / 2) ** 2
     return 2 * 6_371_008.8 * asin(sqrt(min(1.0, term)))
+
+
+def distinct_web_units(first: Listing, second: Listing) -> bool:
+    """Keep ambiguous web ads at the same pin as separate choices, never as a pair."""
+    if first.source != "tavily" or second.source != "tavily":
+        return True
+    if first.latitude is None or (first.latitude, first.longitude) != (second.latitude, second.longitude):
+        return True
+    units = [re.search(r"\bкв(?:артира)?\.?\s*(\d+[а-яa-z]?)\b", item.address or "", re.I)
+             for item in (first, second)]
+    return bool(units[0] and units[1] and units[0][1].casefold() != units[1][1].casefold())
 
 
 def _availability(listing: Listing, criteria: SearchCriteria) -> Availability:
@@ -81,7 +93,7 @@ def select_plans(
     @lru_cache(maxsize=None)
     def distance(first, second):
         a, b = candidates[first][1], candidates[second][1]
-        if None in (a.latitude, a.longitude, b.latitude, b.longitude):
+        if None in (a.latitude, a.longitude, b.latitude, b.longitude) or not distinct_web_units(a, b):
             return float("inf")
         return haversine_m((float(a.latitude), float(a.longitude)), (float(b.latitude), float(b.longitude)))
 

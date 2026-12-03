@@ -10,10 +10,12 @@ from django.urls import reverse
 from django.utils import timezone
 
 from providers import evidence, gemini, tavily
+from providers.address import AddressResolver, _address_parts, _same_address
 from providers.contracts import SearchCriteria
 from providers.heigit import RoutingUnavailable
+from providers.http import ProviderResponseError
 
-from .models import SearchCounter, Trip
+from .models import PipelineRun, SearchCounter, Trip
 
 
 @override_settings(
@@ -151,7 +153,8 @@ class IntelligenceTests(TestCase):
         }]}
         self.client.post(reverse("trips:create"), self.trip_data)
         trip = Trip.objects.get()
-        result = discover(trip, SearchCriteria(trip.destination, trip.start_date, trip.end_date, 5))
+        result = discover(trip, SearchCriteria(trip.destination, trip.start_date, trip.end_date, 5),
+                          mode=PipelineRun.Mode.FAST)
         (listing,) = result.housing.records
         self.assertEqual(listing.price, Decimal("50"))
         self.assertTrue(listing.price_from)
@@ -266,7 +269,8 @@ class IntelligenceTests(TestCase):
         )
         self.client.post(reverse("trips:create"), self.trip_data)
         trip = Trip.objects.get()
-        result = discover(trip, SearchCriteria(trip.destination, trip.start_date, trip.end_date, 5))
+        result = discover(trip, SearchCriteria(trip.destination, trip.start_date, trip.end_date, 5),
+                          mode=PipelineRun.Mode.FAST)
         sizes = [len(call.args[1]["results"]) for call in structured.call_args_list]
         self.assertEqual(sizes, [4, 1])
         self.assertEqual(result.stats["unique_listings"], 5)
@@ -284,3 +288,140 @@ class IntelligenceTests(TestCase):
         self.assertEqual(photon_address("улица Махновича 118", "Брест"), (52.09, 23.7))
         self.assertEqual(photon_address("улица Махновича 118", "Брест"), (52.09, 23.7))
         self.assertEqual(fetch.call_count, 1)
+
+    @patch("providers.tavily.extract", return_value=())
+    @patch("providers.gemini.structured", return_value={"items": []})
+    @patch("providers.tavily.search")
+    def test_balanced_mode_searches_near_anchor_and_keeps_real_multi_unit_plan(self, search, _, __):
+        from .intelligence import discover, _queries
+
+        def result(identifier, number, capacity, price):
+            return tavily.SearchHit(
+                f"https://realt.by/object/{identifier}", f"Квартира, улица Кирова {number}, Минск",
+                f"Минск. Улица Кирова {number}. {price} BYN за ночь, до {capacity} гостей.", timezone.now(),
+            )
+
+        anchor = result(10011, 10, 5, 145)
+        neighbors = (result(10012, 12, 3, 80), result(10015, 15, 2, 70))
+
+        def lookup(_, query, **options):
+            if '"улица Кирова"' in query:
+                return neighbors
+            return () if "музеи" in query else (anchor,)
+
+        def coordinates(query, **options):
+            number = int(query.split(",")[0].split()[-1])
+            return {"latitude": 53.9000, "longitude": 27.5650 + (number - 10) / 10000,
+                    "label": f"улица Кирова {number}, Минск, Беларусь"}
+
+        search.side_effect = lookup
+        self.client.post(reverse("trips:create"), self.trip_data)
+        trip = Trip.objects.get()
+        criteria = SearchCriteria(trip.destination, trip.start_date, trip.end_date, 5)
+        fast = discover(trip, criteria, mode=PipelineRun.Mode.FAST, locator=AddressResolver(coordinates))
+        self.assertEqual(fast.stats["combinations"], 1)
+        self.assertEqual(fast.stats["neighborhood_queries"], 0)
+        balanced = discover(trip, criteria, locator=AddressResolver(coordinates))
+        self.assertGreaterEqual(balanced.stats["neighborhood_queries"], 1)
+        self.assertEqual(balanced.stats["multi_object_combinations"], 1)
+        self.assertEqual(balanced.stats["pairs_within_distance"], 1)
+        trip.planned_guests = 9
+        self.assertIn('"2 гостя"', _queries(trip)[2][1])
+        self.assertIn('"5 гостей"', _queries(trip)[2][1])
+
+    @patch("providers.gemini.sleep")
+    @patch("providers.gemini.fetch_json")
+    def test_gemini_switches_free_model_after_503_and_records_retry(self, fetch, delay):
+        fetch.side_effect = [ProviderResponseError(status=503), {
+            "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": '{"items": []}'}]}}],
+        }]
+        budget = gemini.RequestBudget(2)
+        answer = gemini.structured("Маршрут", {}, {"required": ["items"]}, budget=budget)
+        self.assertEqual(answer, {"items": []})
+        self.assertEqual(budget.used, 2)
+        self.assertEqual(budget.failures[0]["kind"], "unavailable")
+        self.assertEqual(budget.successful_models, {"gemini-3.5-flash-lite"})
+        self.assertIn("gemini-3.5-flash-lite", fetch.call_args.args[1])
+        delay.assert_called_once_with(1)
+
+    @patch("providers.gemini.sleep")
+    @patch("providers.gemini.fetch_json")
+    def test_gemini_typed_failures_and_malformed_json_is_not_retried(self, fetch, delay):
+        for error, kind in (
+            (ProviderResponseError(status=429, retry_after=60), "rate_limit"),
+            (ProviderResponseError(reason="network"), "network"),
+            (ProviderResponseError(reason="timeout"), "timeout"),
+        ):
+            with self.subTest(kind=kind):
+                cache.clear()
+                fetch.reset_mock(side_effect=True)
+                fetch.side_effect = error
+                with self.assertRaises(gemini.GeminiUnavailable) as failure:
+                    gemini.structured("Маршрут", {}, {})
+                self.assertEqual(failure.exception.kind, kind)
+                self.assertEqual(fetch.call_count, 2)
+        cache.clear()
+        fetch.reset_mock(side_effect=True)
+        fetch.return_value = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "[]"}]}}]}
+        with self.assertRaises(gemini.GeminiUnavailable) as malformed:
+            gemini.structured("Маршрут", {}, {})
+        self.assertEqual(malformed.exception.kind, "schema")
+        self.assertEqual(fetch.call_count, 1)
+
+    @patch("providers.gemini.fetch_json")
+    def test_persistent_gemini_quota_stops_network_requests(self, fetch):
+        SearchCounter.objects.create(key=f"gemini:day:{timezone.now():%Y%m%d}", used=60)
+        with self.assertRaises(gemini.GeminiUnavailable) as failure:
+            gemini.structured("Маршрут", {}, {})
+        self.assertEqual(failure.exception.kind, "limit")
+        fetch.assert_not_called()
+
+    def test_address_matches_abbreviations_and_preserves_corpus(self):
+        house, street = _address_parts("пр-т Дзержинского, 10 корп. 2", "Минск")
+        self.assertEqual(house, "10к2")
+        self.assertTrue(_same_address(house, street, "праспект Дзержинского 10, к. 2, Мінск", "Минск"))
+        self.assertFalse(_same_address(house, street, "проспект Дзержинского 10, Минск", "Минск"))
+        self.assertFalse(_same_address("10", street, "проспект Дзержинского 10, к. 2, Минск", "Минск"))
+
+    @patch("providers.address.fetch_json")
+    def test_photon_biases_city_and_uses_verified_belarusian_street_alias(self, fetch):
+        from providers.address import photon_address
+
+        def feature(city, country, street, longitude):
+            return {"properties": {"countrycode": country, "city": city, "street": street, "housenumber": "63"},
+                    "geometry": {"type": "Point", "coordinates": [longitude, 53.694569]}}
+
+        fetch.return_value = {"features": [
+            feature("Усвяты", "RU", "улица Максима Горького", 23.8),
+            feature("Гродна", "BY", "вуліца Максіма Горкага", 23.822847),
+        ]}
+        self.assertEqual(photon_address("Горького Максима ул. 63", "Гродно"), (53.694569, 23.822847))
+        params = fetch.call_args.kwargs["params"]
+        self.assertEqual(params["q"], "вуліца Максіма Горкага 63, Гродна")
+        self.assertIn("lat", params)
+        self.assertEqual(photon_address("вуліца Максіма Горкага 63", "Гродно"), (53.694569, 23.822847))
+        self.assertEqual(fetch.call_count, 1)
+
+    def test_ads_at_same_exact_pin_need_evidence_of_distinct_units(self):
+        from dataclasses import replace
+        from accommodations.engine import distinct_web_units
+
+        start = timezone.localdate()
+        criteria = SearchCriteria("Брест", start, start + timedelta(days=2), 5)
+        hit = tavily.SearchHit("https://brest.sutochno.ru/321456", "Квартира, Брест",
+                               "Квартира в Бресте за 60 BYN за ночь, до 3 гостей.", timezone.now())
+        _, listing, _, _ = evidence.verify_hit(criteria, hit, {"housing"}, {})
+        first = replace(listing, latitude=Decimal("52.09"), longitude=Decimal("23.69"), address="ул. Ленина 10")
+        second = replace(first, source_url="https://another.by/43156")
+        self.assertFalse(distinct_web_units(first, second))
+        self.assertTrue(distinct_web_units(replace(first, address="ул. Ленина 10 кв. 6"),
+                                           replace(second, address="ул. Ленина 10 кв. 7")))
+
+    def test_catalog_links_only_include_same_publisher_listing_pages(self):
+        links = tavily._catalog_links(
+            "https://brest.sutochno.ru/",
+            "[Квартира на Кирова](/123456) [Тот же объект](/123456?utm_source=x)"
+            " [Квартира, другой сайт](https://other.ru/999999) [Каталог квартир](/)",
+        )
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0][:2], ("https://brest.sutochno.ru/123456", "Квартира на Кирова"))

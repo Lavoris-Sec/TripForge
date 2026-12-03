@@ -5,7 +5,7 @@ import re
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from html import unescape
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from django.conf import settings
 from django.core.cache import cache
@@ -23,6 +23,7 @@ API_ROOT = "https://api.tavily.com"
 CREDIT_COST = {"basic": 1, "advanced": 2}
 CACHE_TTL = timedelta(minutes=10)
 REQUEST_LEASE = timedelta(minutes=2)
+MARKDOWN_LINK = re.compile(r"(?<!!)\[([^\[\]\n]{1,160})\]\(([^ )\n]{1,1000})\)")
 
 
 class SearchUnavailable(Exception):
@@ -38,6 +39,7 @@ class SearchHit:
     text: str
     fetched_at: datetime
     published: str | None = None
+    linked_listings: tuple = ()
 
 
 @dataclass
@@ -48,6 +50,7 @@ class Usage:
     reported: int = 0
     unreported_requests: int = 0
     reused: int = 0
+    max_credits: int = 10
 
 
 def plain_text(value, limit):
@@ -64,6 +67,50 @@ def listing_identity(url):
     query = [(key, value) for key, value in parse_qsl(parts.query)
              if not key.casefold().startswith("utm_") and key.casefold() not in {"gclid", "fbclid"}]
     return urlunsplit(("https", parts.hostname or "", parts.path.rstrip("/"), urlencode(sorted(query)), ""))
+
+
+def _detail_path(host, path):
+    return (
+        host.endswith(".sutochno.ru") and bool(re.fullmatch(r"/\d{4,}/?", path))
+        or host == "travel.kufar.by" and bool(re.fullmatch(r"/vi/[^/]+/\d+/?", path))
+    )
+
+
+def _catalog_links(url, body):
+    origin = urlsplit(url)
+    if not ((origin.hostname or "").endswith(".sutochno.ru") or origin.hostname == "travel.kufar.by"):
+        return ()
+    if _detail_path(origin.hostname, origin.path):
+        return ()
+    listings = {}
+    for link in MARKDOWN_LINK.finditer(body[:170000]):
+        label = plain_text(link[1], 120)
+        if not label or not re.search(r"квартир|студи|апартамент|коттедж|дом|комнат", label, re.I):
+            continue
+        try:
+            target = public_url(urljoin(url, link[2]))
+        except ValueError:
+            continue
+        parts = urlsplit(target)
+        if parts.hostname != origin.hostname or not _detail_path(origin.hostname, parts.path):
+            continue
+        identity = listing_identity(target)
+        hint = plain_text(body[link.end():link.end() + 210], 180)
+        listings.setdefault(identity, (target, label, hint))
+        if len(listings) >= 16:
+            break
+    return tuple(listings.values())
+
+
+def _listing_text(body):
+    cleaned = re.sub(r"!\[[^\]\n]*\]\([^\n]*?\)", " ", body[:120000])
+    cleaned = MARKDOWN_LINK.sub(r"\1", cleaned)
+    rates = re.search(r"(?im)^[\t #]*Цены[\t ]*$", cleaned)
+    if rates is None:
+        return plain_text(cleaned, 16000)
+    terms = plain_text(cleaned[rates.end():rates.end() + 4300], 3500)
+    overview = plain_text(cleaned[:rates.start()], 10500)
+    return f"{terms} [...] {overview}"
 
 
 @transaction.atomic
@@ -107,6 +154,8 @@ def _request(trip_id, endpoint, payload, parser, *, credits, usage, timeout):
     if cached is not None:
         usage.reused += 1
         return _deserialize(cached.hits)
+    if usage.reserved + credits > usage.max_credits:
+        raise SearchUnavailable("Достигнут предел кредитов для выбранного режима.", stop=False)
     if cache.get("tavily:cooldown"):
         raise SearchUnavailable("Tavily временно ограничил запросы.")
     throttle_key = f"tavily:minute:{now:%Y%m%d%H%M}"
@@ -172,13 +221,15 @@ def _web_hit(row, retrieved):
         return SearchHit(url, title, plain_text(row.get("content"), 2800), retrieved, published)
 
 
-def search(trip_id, query, *, domains=(), prefer_domains=False, depth="basic", max_results=10, usage=None):
+def search(trip_id, query, *, domains=(), prefer_domains=False, depth="basic", max_results=10, country=None, usage=None):
     max_results = min(max_results, 12)
     payload = {
         "query": query[:380], "search_depth": depth, "auto_parameters": False, "max_results": max_results,
         "include_answer": False, "include_raw_content": False, "include_published_date": True,
         "include_usage": True, "language": "ru", "safe_search": True,
     }
+    if country:
+        payload["country"] = country
     if domains:
         payload.update(include_domains=list(domains), include_domains_mode="prefer" if prefer_domains else "restrict")
 
@@ -212,11 +263,13 @@ def extract(trip_id, hits, *, usage=None):
             hit = originals.get(url)
             body = row.get("raw_content")
             if hit is not None and isinstance(body, str) and body.strip():
+                links = _catalog_links(hit.url, body)
                 # Preserve explicit JSON-LD script blocks if Tavily includes them.
                 body = re.sub(r'(?is)<script\b[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
-                              r" JSON-LD \1 JSON-LD-END ", body[:36000])
-                head = plain_text(body, 16000)
-                extracted.append(replace(hit, text=f"{hit.text} [...] {head}", fetched_at=retrieved))
+                              r" JSON-LD \1 JSON-LD-END ", body[:120000])
+                head = _listing_text(body)
+                extracted.append(replace(hit, text=f"{head} [...] {hit.text}", fetched_at=retrieved,
+                                         linked_listings=links))
         return tuple(extracted)
 
     return _request(trip_id, "extract", payload, parse, credits=CREDIT_COST["basic"],

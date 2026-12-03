@@ -16,7 +16,7 @@ MONEY = re.compile(
     r"(BYN|USD|EUR|RUB|₽|бел\.?\s*руб\.?|белорусских рублей)(?![\w])", re.I,
 )
 CAPACITY = re.compile(
-    r"(?<!\d)(?<!\d )([1-9]\d{0,2})\s*(?:гост\w*|человек\w*|спальн\w*\s+мест\w*)\b|"
+    r"(?<!\d)(?<!\d )([1-9]\d{0,2})\s*(?:гост\w*|человек\w*|спальных\s+мест)\b|"
     r"(?:гостей|спальных мест|вместимость)\s*[:–-]\s*([1-9]\d{0,2})\b", re.I,
 )
 NIGHT = re.compile(r"^(?:\s*[/–—-]\s*|\s+за\s+|\s+в\s+)(?:1\s+)?(?:ночь|сутки|night)\b", re.I)
@@ -212,6 +212,12 @@ def _verified_commercial_facts(text, quotes, row, direct):
         amount, currency, unit, nearby_capacity, price_evidence = _price_and_capacity(
             text, quotes["price"] or quotes["general"], {},
         )
+        if amount is not None and not unit:
+            for value, code, period, match in _prices(text):
+                if value == amount and code == currency and period:
+                    unit = period
+                    price_evidence = text[max(0, match.start() - 48):match.end() + 55]
+                    break
         unit_matches = {(value, code, period) for value, code, period, _ in _prices(quotes["unit"]) if period}
         unit = unit or next((period for value, code, period in unit_matches if value == amount and code == currency), None)
         count_text = quotes["capacity"] or text
@@ -236,18 +242,19 @@ def _verified_commercial_facts(text, quotes, row, direct):
 
 
 def _supplement_for_group(text, currency, capacity, guests):
-    """Increase priced occupancy only when the listing states both the maximum and surcharge."""
+    """Price a usable subset of the group at the stated per-guest surcharge."""
     maxima = {int(match[1] or match[2]) for match in MAX_CAPACITY.finditer(text)}
     if len(maxima) != 1 or not capacity or capacity >= guests:
         return None
     maximum = maxima.pop()
-    if not capacity < guests <= maximum:
+    priced_guests = min(guests, maximum)
+    if priced_guests <= capacity:
         return None
     for amount, code, period, match in _prices(text):
         condition = GUEST_SUPPLEMENT.match(text[match.end():])
         if code == currency and period == "night" and condition and int(condition[1]) == capacity:
             excerpt = text[match.start():match.end() + condition.end()][:240]
-            return amount * (guests - capacity), excerpt
+            return priced_guests, amount * (priced_guests - capacity), excerpt
     return None
 
 
@@ -320,6 +327,9 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
     }
     listing, place, deal = None, None, None
     if kind == "housing":
+        district = re.search(r"\b[А-ЯЁ][а-яё-]+\s+район\b", f"{hit.title} {address or ''} {text[:600]}")
+        if district:
+            card["district"] = district[0]
         availability, start, end = _availability(criteria, row, quotes["availability"] or quote)
         card.update(availability=availability, availability_from=start.isoformat() if start else None,
                     availability_to=end.isoformat() if end else None)
@@ -337,6 +347,9 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
             evidenced_date(criteria.check_in.isoformat(), price_evidence or "")
             and evidenced_date(criteria.check_out.isoformat(), price_evidence or "")
         )
+        if re.search(r"при заселении сегодня|только сегодня|горящ\w+ предложени\w*.*сегодня",
+                     price_evidence or "", re.I):
+            date_price = False
         confirmed_price = bool(date_price and availability == Availability.AVAILABLE and fees is not None
                                and evidenced_date(criteria.check_in.isoformat(), price_evidence or "")
                                and evidenced_date(criteria.check_out.isoformat(), price_evidence or "")
@@ -345,9 +358,8 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
         supplement = _supplement_for_group(text, currency, capacity, criteria.guests) if unit == "night" and direct else None
         calculated_price = amount
         if supplement and amount is not None:
-            extra, fragment = supplement
+            capacity, extra, fragment = supplement
             calculated_price += extra
-            capacity = criteria.guests
             card.update(capacity=capacity, group_price=str(calculated_price), guest_supplement=str(extra))
             card["facts"]["guest_supplement"] = fragment
         if rub_rate and currency == "RUB" and calculated_price is not None:
@@ -366,7 +378,7 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
         if not unit:
             missing.append("период оплаты")
         elif not date_price:
-            missing.append("период тарифа совпадает с выбранными датами")
+            missing.append("тариф для выбранных дат")
         if not capacity:
             missing.append("вместимость")
         if not address:
