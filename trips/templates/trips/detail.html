@@ -107,6 +107,7 @@
             {% for place in places %}
                 <li><strong>{{ place.name }}</strong>{% if place.category %}<p>{{ place.category }}</p>{% endif %}
                     {% if place.address %}<p>{{ place.address }}</p>{% endif %}
+                    {% if place.source == "geoapify" %}<p><small><a href="https://www.geoapify.com/">Geoapify</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></small></p>{% endif %}
                     <p>{% if place.cost != None %}{{ place.cost }} BYN{% else %}Цена уточняется{% endif %}</p>
                 </li>
             {% endfor %}

@@ -15,7 +15,7 @@ from django.utils import timezone
 from collaboration.services import notify_trip
 from itineraries.models import Journey
 from itineraries.services import point
-from providers.contracts import Provenance, SearchCriteria
+from providers.contracts import WEB_SOURCES, Provenance, SearchCriteria
 from trips.models import MemberStatus, Preference
 from trips.services import lock_trip_for
 
@@ -33,7 +33,7 @@ def store_import(user, trip_id, result):
     for record in result.records:
         values = asdict(record)
         values["city_key"] = record.city.casefold()
-        if record.source == "tavily":
+        if record.source in WEB_SOURCES:
             values["quote_scope"] = housing_index.quote_scope(trip)
         listings = SourceListing.objects.filter(trip=trip)
         by_url = listings.filter(source_url=record.source_url).first()
@@ -48,8 +48,13 @@ def store_import(user, trip_id, result):
             if old.provenance != record.provenance:
                 # Imported evidence cannot overwrite a live or demonstration row.
                 continue
-            if record.source == "tavily" and old.quote_scope == values["quote_scope"] and old.fetched_at > record.fetched_at:
+            if record.source in WEB_SOURCES and old.quote_scope == values["quote_scope"] and old.fetched_at > record.fetched_at:
                 continue
+            if old.address == record.address and old.latitude is not None and (
+                record.latitude is None or old.coordinate_precision in {"building", "selected"}
+            ):
+                for field in ("latitude", "longitude", "coordinate_source", "coordinate_precision"):
+                    values[field] = getattr(old, field)
             for name, value in values.items():
                 setattr(old, name, value)
             old.save(update_fields=values)
@@ -65,7 +70,9 @@ def save_coordinates(user, trip_id, listing_id, coordinates):
     listing = get_object_or_404(SourceListing, trip=trip, pk=listing_id)
     listing.latitude = coordinates["latitude"]
     listing.longitude = coordinates["longitude"]
-    listing.save(update_fields=["latitude", "longitude"])
+    listing.coordinate_source = "manual"
+    listing.coordinate_precision = "selected"
+    listing.save(update_fields=["latitude", "longitude", "coordinate_source", "coordinate_precision"])
 
 
 def criteria_snapshot(trip):
@@ -108,6 +115,8 @@ def _plan_data(plan):
                                             if item.availability_checked_at else None),
                 "latitude": str(item.latitude) if item.latitude is not None else None,
                 "longitude": str(item.longitude) if item.longitude is not None else None,
+                "coordinate_source": item.coordinate_source,
+                "coordinate_precision": item.coordinate_precision,
             }
             for item, guests, cost in zip(plan.listings, plan.assigned, plan.costs, strict=True)
         ],
@@ -119,7 +128,7 @@ def dated_snapshot(snapshot, now):
     plan = {**snapshot, "quote_expired": False, "items": []}
     for saved in snapshot["items"]:
         item = saved.copy()
-        if item["source"] == "tavily":
+        if item["source"] in WEB_SOURCES:
             age = now - datetime.fromisoformat(item["fetched_at"])
             if age > housing_index.OFFER_AGE:
                 plan["quote_expired"] = True
@@ -152,12 +161,13 @@ def run_search(user, trip_id, *, demo, source_result=None, expected_criteria=Non
         queryset = queryset.filter(provenance=Provenance.DEMO)
     else:
         queryset = queryset.exclude(provenance=Provenance.DEMO).filter(
-            ~Q(source="tavily") | Q(quote_scope=housing_index.quote_scope(trip),
+            ~Q(source__in=WEB_SOURCES) | Q(quote_scope=housing_index.quote_scope(trip),
                                     fetched_at__gte=now - housing_index.OFFER_AGE),
         )
-        if not continuation and source_result and any(item.source == "Tavily" for item in source_result.diagnostics):
-            urls = [item.source_url for item in source_result.records if item.source == "tavily"]
-            queryset = queryset.filter(~Q(source="tavily") | Q(source_url__in=urls))
+        if not continuation and source_result and any(item.source.casefold() in WEB_SOURCES
+                                                     for item in source_result.diagnostics):
+            urls = [item.source_url for item in source_result.records if item.source in WEB_SOURCES]
+            queryset = queryset.filter(~Q(source__in=WEB_SOURCES) | Q(source_url__in=urls))
     listings = list(queryset.order_by("pk")[:MAX_INPUT_ROWS + 1])
     records = tuple(filter(None, (housing_index.refresh_offer(row.as_record(), now)
                                   for row in listings[:MAX_INPUT_ROWS])))

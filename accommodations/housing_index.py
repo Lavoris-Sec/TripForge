@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from providers.address import _address_parts
 from providers.cities import city_point
-from providers.contracts import Availability, Provenance
+from providers.contracts import WEB_SOURCES, Availability, Provenance
 from providers.tavily import listing_identity
 
 from .models import HousingIndexEntry, SourceListing
@@ -75,7 +75,9 @@ def reuse_facts(owner, records):
             if field == "coordinates":
                 if record.latitude is None and (not record.address or record.address == saved.get("address")):
                     lat, lon = saved["value"]
-                    changes.update(latitude=Decimal(lat), longitude=Decimal(lon))
+                    changes.update(latitude=Decimal(lat), longitude=Decimal(lon),
+                                   coordinate_source=saved.get("coordinate_source", ""),
+                                   coordinate_precision=saved.get("coordinate_precision", ""))
             elif getattr(record, field) is None:
                 changes[field] = saved["value"]
         yield replace(record, **changes) if changes else record
@@ -100,11 +102,13 @@ def observe(owner, records):
                                      "source_url": record.source_url, "source": record.source}
                 if field == "coordinates":
                     entry.facts[field]["address"] = record.address
+                    entry.facts[field]["coordinate_source"] = record.coordinate_source
+                    entry.facts[field]["coordinate_precision"] = record.coordinate_precision
         entry.save(update_fields=["facts", "updated_at"])
 
 
 def refresh_offer(record, now):
-    if record.source != "tavily":
+    if record.source not in WEB_SOURCES:
         return record
     if record.fetched_at < now - OFFER_AGE:
         return None
@@ -120,7 +124,7 @@ def refresh_offer(record, now):
 
 def reusable_offers(trip):
     now = timezone.now()
-    rows = SourceListing.objects.filter(trip=trip, source="tavily", quote_scope=quote_scope(trip),
+    rows = SourceListing.objects.filter(trip=trip, source__in=WEB_SOURCES, quote_scope=quote_scope(trip),
                                         fetched_at__gte=now - OFFER_AGE).order_by("-fetched_at")[:40]
     return tuple(filter(None, (refresh_offer(row.as_record(), now) for row in rows)))
 

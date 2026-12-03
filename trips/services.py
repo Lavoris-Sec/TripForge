@@ -48,10 +48,12 @@ def save_verified_points(trip, points):
         return
     from itineraries.models import Journey
 
-    fields = {}
-    for role, (longitude, latitude) in points.items():
+    journey, _ = Journey.objects.get_or_create(trip=trip)
+    fields = {"route": {}, "point_sources": dict(journey.point_sources)}
+    for role, ((longitude, latitude), source) in points.items():
         fields.update({f"{role}_latitude": latitude, f"{role}_longitude": longitude})
-    Journey.objects.update_or_create(trip=trip, defaults={"route": {}, **fields})
+        fields["point_sources"][role] = {"source": source, "precision": "building"}
+    Journey.objects.filter(pk=journey.pk).update(**fields)
 
 
 def invitation_token(invitation):

@@ -12,14 +12,16 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 
 from accommodations.engine import allocate, distinct_web_units, haversine_m, select_plans, stay_cost
 from accommodations.housing_index import merge_offers, property_identity
-from providers import evidence, gemini, prompts, tavily
+from providers import billing, brave, evidence, exa, firecrawl, gemini, prompts, serper, tavily
 from providers.address import AddressResolver, _address_parts
 from providers.contracts import Availability, Diagnostic, SearchResult
 from providers.exchange import rub_rate
 from providers.fallback import FallbackManager
+from providers.search import ProviderUnavailable
 
 from .models import PipelineRun
 
@@ -52,8 +54,9 @@ class Discoveries:
 
 def _queries(trip):
     destination = " ".join(re.findall(r"[^\W\d]+(?:-[^\W\d]+)*", trip.search_city))[:100]
-    interests = " ".join(word for word in re.findall(r"[\w-]+", trip.interests)
-                         if not any(character.isdigit() for character in word))[:110]
+    interest_terms = {"музеи", "парки", "кафе", "выставки", "театр", "архитектура", "природа",
+                      "рестораны", "спорт", "история", "концерты", "зоопарк"}
+    interests = " ".join(word for word in re.findall(r"[\w-]+", trip.interests.casefold()) if word in interest_terms)[:110]
     dates = f"{trip.start_date:%d.%m.%Y} — {trip.end_date:%d.%m.%Y}"
     sizes = range(2, 6) if 5 <= trip.planned_guests <= 10 else range(max(1, trip.planned_guests - 3), trip.planned_guests + 1)
     alternatives = " OR ".join(f'"{size} {"гостя" if 2 <= size <= 4 else "гостей"}"' for size in sizes)
@@ -183,7 +186,11 @@ def _refinement(cards, city):
     if candidate is not None:
         # Keep names and addresses as plain keywords and use the exact publisher as a preference.
         subject = " ".join(re.findall(r"[\w-]+", candidate["address"] or candidate["title"]))[:110]
-        return "housing", f"{city} {subject} цена за ночь вместимость адрес", (candidate["source"],), True
+        terms = {"цена": "цена BYN", "период оплаты": "за сутки", "вместимость": "максимум гостей",
+                 "адрес": "улица номер дома", "сборы": "доплата сбор", "доступность на даты": "наличие на даты"}
+        missing = " ".join(terms[field] for field in candidate["missing"] if field in terms)
+        if missing:
+            return "housing", f"{city} {subject} {missing}", (candidate["source"],), True
     return None
 
 
@@ -242,6 +249,7 @@ def _restored_cards(seed, fresh):
             "url": item.source_url, "source": urlsplit(item.source_url).hostname, "kind": "housing", "title": item.title,
             "address": item.address, "price": str(item.price), "currency": item.currency, "unit": item.price_unit,
             "capacity": item.capacity, "max_guests": item.max_guests, "sleeping_places": item.sleeping_places,
+            "retrieval": item.source, "coordinate_source": item.coordinate_source,
             "included_guests": item.included_guests,
             "extra_guest_price": str(item.extra_guest_price) if item.extra_guest_price is not None else None,
             "fetched_at": item.fetched_at.isoformat(), "availability": item.availability, "missing": missing,
@@ -254,11 +262,8 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
              seek_activities=True, seek_housing=True):
     if not settings.TRIPFORGE_INTELLIGENCE_ENABLED:
         return Discoveries(SearchResult(), cards=tuple(_restored_cards(seed, ())))
-    if not settings.TAVILY_API_KEY:
-        return Discoveries(SearchResult(diagnostics=(Diagnostic("Tavily", "disabled", "Ключ Tavily не настроен."),)),
-                           cards=tuple(_restored_cards(seed, ())))
     locator = locator or AddressResolver()
-    hits, diagnostics = {}, []
+    hits, proposed, diagnostics = {}, {}, []
     credit_limit = 10 if mode == PipelineRun.Mode.EXTENDED or continuation else 8
     group = 5 <= criteria.guests <= 10
     usage = tavily.Usage(max_credits=credit_limit - (1 if group and mode != PipelineRun.Mode.FAST else 0),
@@ -269,7 +274,9 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
     extracted_catalogs = set()
     rate = None
     rate_checked = False
-    blocked = False
+    blocked = not settings.TAVILY_API_KEY
+    if blocked:
+        diagnostics.append(Diagnostic("Tavily", "disabled", "Ключ Tavily не настроен."))
 
     def selection(fresh):
         return _selection(trip, criteria, merge_offers(seed, fresh)).plans
@@ -290,6 +297,26 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
             rate, rate_checked = rub_rate(), True
         return _inspect(trip, criteria, hits, {}, locator, rate)
 
+    def remember(found, topic):
+        for hit in found:
+            key = tavily.listing_identity(hit.url)
+            previous, topics = hits.get(key, (hit, set()))
+            if previous.provider == hit.provider:
+                if len(hit.text) > len(previous.text):
+                    previous = hit
+            else:
+                def quality(candidate):
+                    card, listing, place, deal = evidence.verify_hit(criteria, candidate, topics | {topic}, {}, rub_rate=rate)
+                    return bool(listing or place or deal), len(card["facts"]), len(candidate.text)
+                # Check both cards as separate observations. Mixing fragments can
+                # associate a different tariff or date with an otherwise valid offer.
+                if quality(hit) > quality(previous):
+                    previous = hit
+            if previous is hit:
+                proposed.pop(key, None)
+            hits[key] = (previous, topics | {topic})
+        return bool(found)
+
     def query(step, depth="basic", *, country=None):
         nonlocal blocked
         if blocked:
@@ -305,13 +332,7 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
             diagnostics.append(Diagnostic("Tavily", error.code, str(error)))
             blocked = error.stop
             return
-        for hit in found:
-            key = tavily.listing_identity(hit.url)
-            previous, topics = hits.get(key, (hit, set()))
-            if len(hit.text) > len(previous.text):
-                previous = hit
-            hits[key] = (previous, topics | {topic})
-        return bool(found)
+        return remember(found, topic)
 
     def enrich(cards, *, include_catalog=False):
         nonlocal blocked
@@ -403,13 +424,6 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
         if mode == PipelineRun.Mode.EXTENDED or continuation:
             enrich(cards)
             records, _, _, cards = unpack()
-    if not hits:
-        usage.max_credits = credit_limit
-        return Discoveries(SearchResult(diagnostics=tuple(diagnostics) or (
-            Diagnostic("Tavily", "empty", "Поиск не вернул ссылок."),)),
-            cards=tuple(_restored_cards(seed, ())),
-            stats={**_report(trip, criteria, usage, cards, records, plans), "reused_offers": len(seed)})
-    proposed = {}
     gemini_budget = gemini.RequestBudget()
     considered = set()
     gemini_stopped = False
@@ -466,8 +480,70 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
             structure()
             listings, places, deals, cards = _inspect(trip, criteria, hits, proposed, locator, rate, final=True)
             plans = selection(listings)
+    supplemental = FallbackManager(attempts=6, seconds=38)
+
+    def needs_housing():
+        return seek_housing and not _enough(plans, mode, criteria.guests)
+
+    def integrate():
+        unpack()
+        structure()
+        records, sights, discounts, cards = _inspect(trip, criteria, hits, proposed, locator, rate, final=True)
+        return records, sights, discounts, cards, selection(records)
+
+    for key, search in (("exa", exa.search), ("serper", serper.search)):
+        if not billing.enabled(key):
+            continue
+        if needs_housing():
+            adjacent = neighborhood(cards) if group else None
+            refinement = _refinement(cards, criteria.city)
+            targeted = adjacent or (refinement if key == "serper" else None)
+            _, request, domains, _ = targeted or capacity
+            request = f"{request} на {criteria.check_in:%d.%m.%Y} — {criteria.check_out:%d.%m.%Y}"
+            # A broad search complements the targeted query when a domain has few listings.
+            found = supplemental.attempt("housing", key, lambda: search(request, domains=domains if targeted else ()))
+            if found:
+                remember(found, "housing")
+                listings, places, deals, cards, plans = integrate()
+        if seek_activities and (not places or not deals and mode != PipelineRun.Mode.FAST):
+            if not places:
+                request = leisure[1]
+                domains = ()
+            else:
+                request = f"{criteria.city} Беларусь скидка акция действует до {criteria.check_out:%d.%m.%Y}"
+                domains = ("slivki.by", "relax.by") if key == "serper" else ()
+            found = supplemental.attempt("activities", key, lambda: search(request, domains=domains))
+            if found:
+                remember(found, "activities")
+                listings, places, deals, cards, plans = integrate()
+    if billing.enabled("firecrawl") and settings.TRIPFORGE_FIRECRAWL_DOMAINS:
+        missing = {"цена", "период оплаты", "вместимость", "адрес", "сборы"}
+        targets = {card["url"] for card in cards if missing.intersection(card.get("missing", ()))}
+        candidate = next((hit for hit, topics in hits.values() if needs_housing() and "housing" in topics and hit.url in targets
+                          and firecrawl.allowed(hit.url) and not evidence.is_catalog(hit)), None)
+        category = "housing"
+        if candidate is None and needs_housing() and settings.BRAVE_SEARCH_API_KEY:
+            links = supplemental.attempt("housing", "brave", lambda: brave.discover_links(criteria),
+                                         errors=(ProviderUnavailable,)) or ()
+            candidate = next((tavily.SearchHit(url, "", "", timezone.now(), provider="firecrawl")
+                              for url, _ in links if firecrawl.allowed(url)
+                              and not evidence.is_catalog(tavily.SearchHit(url, "", "", timezone.now()))), None)
+        if candidate is None and seek_activities and not deals:
+            deal_urls = {card["url"] for card in cards if card["kind"] == "deal"}
+            candidate = next((hit for hit, _ in hits.values() if hit.url in deal_urls and firecrawl.allowed(hit.url)), None)
+            category = "activities"
+        if candidate:
+            extended = supplemental.attempt("listing", "firecrawl", lambda: firecrawl.extract(candidate))
+            if extended:
+                identity = tavily.listing_identity(candidate.url)
+                hits[identity] = (extended, hits.get(identity, (None, set()))[1] | {category})
+                listings, places, deals, cards, plans = integrate()
+    messages = {"ok": "Получены материалы для проверки.", "unavailable": "Провайдер временно недоступен.",
+                "insufficient": "Данных в ответе недостаточно."}
+    for gap, key, outcome in supplemental.outcomes:
+        diagnostics.append(Diagnostic(key, outcome, messages[outcome]))
     diagnostics.append(Diagnostic(
-        "Tavily", "ok", f"Ссылок: {len(cards)}. Оценок жилья для расчёта: {len(listings)}. "
+        "Поиск", "ok" if hits else "empty", f"Ссылок: {len(cards)}. Оценок жилья для расчёта: {len(listings)}. "
         f"Мест: {len(places)}. Акций с подтверждённым сроком: {len(deals)}.",
     ))
     restored = list(_restored_cards(seed, listings))
@@ -483,6 +559,7 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
                            "gemini_requests": gemini_budget.used,
                            "gemini_failures": gemini_budget.failures,
                            "gemini_models": sorted(gemini_budget.successful_models),
+                           "fallback_attempts": supplemental.outcomes,
                        })
 
 

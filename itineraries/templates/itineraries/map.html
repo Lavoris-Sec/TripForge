@@ -5,12 +5,19 @@
     <ul{% if compact %} hidden{% endif %}>
         {% for marker in map_data.markers %}<li>{{ marker.name }} · {{ marker.point.1 }}, {{ marker.point.0 }}</li>{% endfor %}
     </ul>
+    {% for marker in map_data.markers %}
+        {% if marker.source == "Geoapify / OpenStreetMap" %}
+            <p><small>{{ marker.name }} · <a href="https://www.geoapify.com/">Geoapify</a> / <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></small></p>
+        {% elif marker.source == "LocationIQ / OpenStreetMap" %}
+            <p><small>{{ marker.name }} · <a href="https://locationiq.com/">Search by LocationIQ.com</a> / <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></small></p>
+        {% endif %}
+    {% endfor %}
     <noscript><p>Для интерактивной карты требуется JavaScript.</p></noscript>
 {% elif not compact %}
     <p>Добавьте координаты, чтобы увидеть точки на карте.</p>
 {% endif %}
 {% if route %}
-    <p>Маршрут HeiGIT · {{ route.meters }} м · {{ route.seconds }} сек.</p>
+    <p>Маршрут {% if route.source %}<a href="https://www.geoapify.com/">Geoapify</a> / <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>{% else %}HeiGIT{% endif %} · {{ route.meters }} м · {{ route.seconds }} сек.</p>
 {% elif not compact %}
     <p>Данные маршрута и времени отсутствуют.</p>
 {% endif %}

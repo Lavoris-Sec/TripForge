@@ -3,6 +3,7 @@
 import json
 import re
 import unicodedata
+from urllib.parse import urlsplit
 
 from django.conf import settings
 
@@ -11,14 +12,15 @@ from accommodations.engine import haversine_m
 from .address import (
     _address_parts, _catalog_aliases, _city_bounds, _city_matches, _photon_features, _same_address, photon_address,
 )
-from .cities import city_point
+from .cities import city_point, split_endpoint
 from .fallback import FallbackManager
 from .heigit import RoutingUnavailable, geocode, validate_coordinate
-from . import nominatim
+from . import billing, evidence, exa, geoapify, locationiq, nominatim, serper
 from .overpass import _elements
 
 _STREET = re.compile(r"\b(?:ул(?:ица|\.)|вул(?:іца|\.)|проспект|праспект|пр-т|пер(?:еулок|\.)|завулак|площадь|плошча)\b", re.I)
 _INSTITUTION = {"гимназия", "школа", "лицей", "каледж", "колледж"}
+_OFFICIAL_DOMAINS = ("edu.by", "gov.by")
 
 
 def _words(text):
@@ -111,15 +113,37 @@ def _unique_point(points):
     return None
 
 
+def _official_address(city, label, search):
+    results = search(f"{city} {label} официальный адрес улица и номер дома", domains=_OFFICIAL_DOMAINS)
+    addresses = {}
+    for hit in results:
+        host = urlsplit(hit.url).hostname or ""
+        if (not any(host == domain or host.endswith("." + domain) for domain in _OFFICIAL_DOMAINS)
+                or not _matches_name(label, hit.title)
+                or not evidence.location_matches(city, f"{hit.title} {hit.text}")):
+            continue
+        match = evidence.ADDRESS.search(hit.text) or evidence.ADDRESS_SUFFIX.search(hit.text)
+        if match:
+            end = evidence.ADDRESS_DETAIL.match(hit.text, match.end()).end()
+            candidate = hit.text[match.start():end].rstrip(".,")
+            house, street = _address_parts(candidate, city)
+            if house and street:
+                addresses[(house, frozenset(street))] = candidate
+    return next(iter(addresses.values())) if len(addresses) == 1 else None
+
+
 def exact_endpoint(city, label, locate=geocode):
     """Resolve a single user-selected endpoint; city centres never fill missing points."""
+    hinted_city, endpoint = split_endpoint(label or "")
+    if hinted_city and endpoint and _city_matches(city, hinted_city):
+        label = endpoint
     words = _words(label or "")
     if not city or not words:
         return None
     house, street = _address_parts(label, city)
     is_address = bool(house and street and words[0] not in _INSTITUTION
                       and (_STREET.search(label) or not re.search(r"№|\b(?:вокзал|отель|музей)\b", label, re.I)))
-    fallback = FallbackManager(attempts=4, seconds=17)
+    fallback = FallbackManager(attempts=9, seconds=27)
 
     def heigit_point():
         match = locate(f"{label}, {city}", **({"address_only": True} if is_address else {}))
@@ -142,6 +166,16 @@ def exact_endpoint(city, label, locate=geocode):
     point = fallback.attempt("point", "HeiGIT", heigit_point, errors=(RoutingUnavailable,))
     if point:
         return point, "HeiGIT"
+    for key, adapter, source in (
+        ("geoapify", geoapify, geoapify.ATTRIBUTION),
+        ("locationiq", locationiq, "LocationIQ / OpenStreetMap"),
+    ):
+        if billing.enabled(key):
+            point = fallback.attempt("point", key, lambda: adapter.locate(
+                city, label, is_address=is_address, matches_name=lambda name: _matches_name(label, name),
+            ))
+            if point:
+                return point, source
     if settings.TRIPFORGE_PHOTON_ENABLED:
         point = fallback.attempt("point", "Photon", photon_point)
         if point:
@@ -156,4 +190,14 @@ def exact_endpoint(city, label, locate=geocode):
         ))
         if point:
             return point, "Nominatim / OpenStreetMap"
+    if not is_address and words[0] in _INSTITUTION and billing.enabled("geoapify"):
+        for key, search in (("exa", exa.search), ("serper", serper.search)):
+            if billing.enabled(key):
+                address = fallback.attempt("official_address", key, lambda: _official_address(city, label, search))
+                if address:
+                    point = fallback.attempt("official_building", "geoapify", lambda: geoapify.locate(
+                        city, address, is_address=True, matches_name=lambda _: False,
+                    ))
+                    if point:
+                        return point, geoapify.ATTRIBUTION
     return None

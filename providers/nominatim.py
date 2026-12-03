@@ -12,7 +12,7 @@ from django.utils import timezone
 from accommodations.engine import haversine_m
 from core.models import ProviderGate
 
-from .address import HOUSE_NUMBER, _address_parts, _city_matches, _number, _street_words
+from .address import HOUSE_NUMBER, _address_parts, _city_matches, _number, _region_matches, address_region, street_matches
 from .heigit import validate_coordinate
 from .http import ProviderResponseError, fetch_json
 
@@ -50,17 +50,18 @@ def _claim():
     return None
 
 
-def _check(row, city, expected_address, matches_name):
+def _check(row, city, expected_address, matches_name, *, region=""):
     address = row["address"]
     locality = next((address[key] for key in ("city", "town", "village", "municipality", "hamlet")
                      if isinstance(address.get(key), str)), "")
-    if address.get("country_code") != "by" or not _city_matches(city, locality):
+    if (address.get("country_code") != "by" or not _city_matches(city, locality)
+            or region and not _region_matches(region, address.get("state", ""))):
         return None
     if expected_address:
         number, street = expected_address
         actual = HOUSE_NUMBER.fullmatch(str(address.get("house_number", "")))
         category = row.get("class") or row.get("category")
-        if (not actual or _number(actual) != number or _street_words(address.get("road", ""), city) != street
+        if (not actual or _number(actual) != number or not street_matches(street, address.get("road", ""), city)
                 or row.get("addresstype") not in {"house", "building"} and category != "building"):
             return None
     else:
@@ -111,14 +112,21 @@ def locate(city, label, *, is_address, matches_name):
     points = []
     for row in rows[:4] if isinstance(rows, list) else ():
         try:
-            match = _check(row, city, expected, matches_name)
+            match = _check(row, city, expected, matches_name, region=address_region(label))
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
         if match:
             points.append(match)
-    if points and all(haversine_m(points[0][::-1], other[::-1]) <= 100 for other in points):
-        result = [round(value, 6) for value in points[0]]
+    result = unique_point(points)
+    if result:
         cache.set(key, result, 86400)
         return result
     cache.set(key, False, 1800)
+    return None
+
+
+def unique_point(points):
+    """Return one verified match only when returned coordinates agree."""
+    if points and all(haversine_m(points[0][::-1], other[::-1]) <= 100 for other in points):
+        return [round(value, 6) for value in points[0]]
     return None

@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from trips.models import SearchCounter
 
+from . import geoapify
 from .address import _address_parts, _city_matches
 from .cities import split_endpoint
 from .heigit import validate_coordinate
@@ -101,11 +102,26 @@ def _request(query, city, count, user_id, *, cities_only=False):
 
 
 def suggestions(query, city, user_id):
-    return [
+    result = [
         {"label": value, "value": point if city else found,
          "selection": signing.dumps({"user": user_id, "city": found, "point": point, "value": value}, salt=SELECTION_SALT)
          if city else ""}
         for found, point, value, _, _, _ in _request(query, city, 5, user_id, cities_only=not city)
+    ]
+    if result or not settings.GEOAPIFY_API_KEY or not cache.add(f"geoapify:suggest:{user_id}", 1, 2):
+        return result
+    query = PRIVATE_UNIT.sub("", query).strip()
+    if len(query) < 3 or PRIVATE_UNIT.search(city):
+        return []
+    try:
+        rows = geoapify.suggestions(query, city)
+    except ProviderResponseError:
+        return []
+    return [
+        {"label": value + " · Geoapify / OpenStreetMap", "value": point if city else found,
+         "selection": signing.dumps({"user": user_id, "city": found, "point": point, "geoapify": coords},
+                                    salt=SELECTION_SALT) if coords else ""}
+        for found, point, value, coords in rows
     ]
 
 
@@ -117,6 +133,9 @@ def confirm(token, user_id):
     house, street = _address_parts(point, city)
     if not house or not street:
         return None
+    if selected.get("geoapify"):
+        return signing.dumps({"user": user_id, "city": city, "point": point, "coords": selected["geoapify"],
+                              "source": "geoapify"}, salt=POINT_SALT)
     for _, candidate, full, quality, lon, lat in _request(selected["value"], city, 1, user_id):
         if full != selected["value"] or candidate != point or str(quality) != "0":
             continue
@@ -126,10 +145,15 @@ def confirm(token, user_id):
             continue
         if 23 <= longitude <= 33 and 51 <= latitude <= 57:
             return signing.dumps({"user": user_id, "city": city, "point": point,
-                                  "coords": [round(longitude, 6), round(latitude, 6)]}, salt=POINT_SALT)
+                                  "coords": [round(longitude, 6), round(latitude, 6)], "source": "dadata"}, salt=POINT_SALT)
     return None
 
 
-def selected_point(token, user_id, city, point):
+def selected_point(token, user_id, city, point, *, with_source=False):
     selected = _read(token, POINT_SALT, user_id)
-    return selected["coords"] if selected and selected["city"] == city and selected["point"] == point else None
+    if not selected or selected["city"] != city or selected["point"] != point:
+        return None
+    if with_source:
+        source = geoapify.ATTRIBUTION if selected.get("source") == "geoapify" else "DaData"
+        return selected["coords"], source
+    return selected["coords"]

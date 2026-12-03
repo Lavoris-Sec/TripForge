@@ -70,6 +70,18 @@ def evidenced_date(value, text):
     return day if day.isoformat() in text or day.strftime("%d.%m.%Y") in text else None
 
 
+def _deal_end(text):
+    phrases = {}
+    for match in re.finditer(r"\b(?:акция|предложение|скидка|купон)\s+(?:действ\w+\s+)?(?:до|по)\s+"
+                             r"(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?!\d)", text, re.I):
+        raw = match[1]
+        value = "-".join(reversed(raw.split("."))) if "." in raw else raw
+        validity = evidenced_date(value, match[0])
+        if validity:
+            phrases[validity] = match[0]
+    return next(iter(phrases.items())) if len(phrases) == 1 else (None, "")
+
+
 def _prices(text):
     for match in MONEY.finditer(text):
         amount, fraction, currency = match.groups()
@@ -269,7 +281,7 @@ def _availability(criteria, row, quote):
 
 
 def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
-    # URL, title and timestamps are anchored to Tavily. The model cannot add a hit.
+    # URL, title and timestamps come from the retrieval adapter. The model cannot add a hit.
     combined = f"{hit.title} {hit.text}"
     text = " [...] ".join(SUGGESTIONS.split(part, maxsplit=1)[0] for part in hit.text.split(" [...] "))
     quotes = {field: _literal(row.get(f"{field}_quote"), text, 240) or ""
@@ -330,6 +342,7 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
     source = url.hostname
     card = {
         "url": hit.url, "source": source, "title": name, "kind": kind or "reference",
+        "retrieval": hit.provider, "enrichment": hit.enrichment,
         "address": address, "price": str(amount) if amount is not None else None, "unit": unit,
         "currency": currency, "capacity": capacity, "fees": str(fees) if fees is not None else None,
         "max_guests": maximum, "sleeping_places": sleeping, "included_guests": included,
@@ -412,13 +425,15 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
         if amount is not None and in_byn and unit and date_price and capacity and housing_type:
             try:
                 listing = normalize_listing({
-                    "source": "tavily", "source_url": hit.url, "title": name, "type": housing_type,
+                    "source": hit.provider, "source_url": hit.url, "title": name, "type": housing_type,
                     "city": criteria.city, "price": calculated_price, "currency": "BYN", "price_unit": unit,
                     "capacity": capacity, "address": address, "fees": fees, "price_from": not confirmed_price,
                     "latitude": lat, "longitude": lon,
                 }, Provenance.LIVE, hit.fetched_at)
                 listing = replace(listing, max_guests=maximum, sleeping_places=sleeping,
-                                  included_guests=included, extra_guest_price=extra)
+                                  included_guests=included, extra_guest_price=extra,
+                                  coordinate_source=hit.provider if lat is not None else "",
+                                  coordinate_precision="published" if lat is not None else "")
                 if availability != Availability.UNKNOWN:
                     listing = replace(listing, availability=availability, availability_from=start,
                                       availability_to=end, availability_checked_at=hit.fetched_at)
@@ -430,7 +445,7 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
         category = next((label for label, pattern in PLACE_WORDS.items() if re.search(pattern, name, re.I)), None)
         if category and len(name.split()) >= 2:
             place = {"name": name, "category": category, "source_url": hit.url, "address": address or "",
-                     "latitude": lat, "longitude": lon, "source": "tavily"}
+                     "latitude": lat, "longitude": lon, "source": hit.provider}
             hours = _literal(row.get("hours"), hit.text, 50)
             if hours and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d\s*[-–]\s*(?:[01]\d|2[0-3]):[0-5]\d", hours):
                 opening, closing = re.split(r"\s*[-–]\s*", hours)
@@ -439,10 +454,20 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
             if currency == "BYN" and quote and re.search(r"за\s+(?:всю\s+)?группу", quote, re.I):
                 place["cost"] = amount
     if kind == "deal":
-        validity = evidenced_date(row.get("valid_until"), quote)
-        if validity and re.search(r"(?:до|по)\s+\d", quote, re.I):
+        if row.get("valid_until"):
+            validity = evidenced_date(row.get("valid_until"), quote)
+            literal_terms = quote if re.search(r"(?:до|по)\s+\d", quote, re.I) else ""
+        else:
+            validity, literal_terms = _deal_end(text)
+        if validity and literal_terms:
             card["valid_until"] = validity.isoformat()
             if validity >= criteria.check_out:
                 deal = {"title": name, "source_url": hit.url, "price": amount if currency == "BYN" else None,
-                        "valid_until": validity, "terms": quote}
+                        "valid_until": validity, "terms": literal_terms}
+    if hit.provider != "tavily" or hit.enrichment:
+        # Additional providers supply evidence to validate facts during this run.
+        # Retain derived fields and publisher links instead of their excerpts.
+        card.update(evidence=None, facts=dict.fromkeys(card["facts"], "Проверено по источнику"))
+        if deal:
+            deal["terms"] = ""
     return card, listing, place, deal

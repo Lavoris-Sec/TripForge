@@ -138,6 +138,15 @@ def _alias_key(city, street):
     return f"photon:aliases:v2:{digest}"
 
 
+def street_matches(expected, actual, city):
+    observed = frozenset(_street_words(actual, city))
+    return observed == expected or observed in (cache.get(_alias_key(city, expected)) or {})
+
+
+def address_region(label):
+    return next((part.strip() for part in label.split(",") if REGION.search(part)), "")
+
+
 def _catalog_aliases(city, streets):
     pending = {street for street in streets if street and cache.get(_alias_key(city, street)) is None}
     instance = settings.TRIPFORGE_ADDRESS_OVERPASS_INSTANCE
@@ -201,7 +210,7 @@ def photon_address(address, city):
     house, street = _address_parts(address, city)
     if not house or not street:
         return None
-    region = next((part.strip() for part in address.split(",") if REGION.search(part)), "")
+    region = address_region(address)
     digest = hashlib.sha256(repr((city_point(city) or sorted(_words(city)), sorted(street), region)).encode()).hexdigest()
     alias_key = _alias_key(city, street)
     aliases = cache.get(alias_key) or {}
@@ -341,7 +350,8 @@ class AddressResolver:
         if match is None:
             return listing, None
         latitude, longitude, source = match
-        return replace(listing, latitude=Decimal(str(latitude)), longitude=Decimal(str(longitude))), source
+        return replace(listing, latitude=Decimal(str(latitude)), longitude=Decimal(str(longitude)),
+                       coordinate_source=source, coordinate_precision="building"), source
 
     def _find(self, address, city):
         house, street = _address_parts(address, city)
@@ -353,6 +363,19 @@ class AddressResolver:
                 return match["latitude"], match["longitude"], "HeiGIT"
         except RoutingUnavailable:
             pass
+        from . import billing, geoapify, locationiq
+
+        fallback = FallbackManager(attempts=2, seconds=8)
+        for key, adapter, source in (
+            ("geoapify", geoapify, geoapify.ATTRIBUTION),
+            ("locationiq", locationiq, "LocationIQ / OpenStreetMap"),
+        ):
+            if billing.enabled(key):
+                result = fallback.attempt("house", key, lambda: adapter.locate(
+                    city, address, is_address=True, matches_name=lambda name: False,
+                ))
+                if result:
+                    return result[1], result[0], source
         if settings.TRIPFORGE_PHOTON_ENABLED and self.photon_calls < self.max_photon:
             self.photon_calls += 1
             result = photon_address(address, city)

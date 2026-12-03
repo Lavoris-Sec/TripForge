@@ -60,7 +60,7 @@ function attachAddressSuggestions(input) {
                             const reply = await request({selection: item.selection});
                             if (selected !== version) return;
                             choice.value = reply.point || "";
-                            status.textContent = reply.point ? "Точные координаты подтверждены DaData." : "Адрес выбран.";
+                            status.textContent = reply.point ? "Координаты здания подтверждены." : "Адрес выбран.";
                         } catch {
                             if (selected === version) status.textContent = "Адрес выбран.";
                         }

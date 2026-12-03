@@ -15,6 +15,7 @@ class Journey(models.Model):
     ticket_url = models.URLField(max_length=2048, blank=True)
     notes = models.CharField(max_length=500, blank=True)
     route = models.JSONField(default=dict, blank=True)
+    point_sources = models.JSONField(default=dict, blank=True)
 
 
 class Place(models.Model):

@@ -17,10 +17,11 @@ def journey_markers(trip, journey):
     if journey is None:
         return []
     return [
-        {"name": name, "point": coordinates}
-        for name, coordinates in (
-            (" · ".join(filter(None, trip.endpoint("origin"))), point(journey.origin_latitude, journey.origin_longitude)),
-            (" · ".join(filter(None, trip.endpoint("destination"))), point(journey.destination_latitude, journey.destination_longitude)),
+        {"name": " · ".join(filter(None, trip.endpoint(role))), "point": coordinates,
+         **journey.point_sources.get(role, {})}
+        for role, coordinates in (
+            ("origin", point(journey.origin_latitude, journey.origin_longitude)),
+            ("destination", point(journey.destination_latitude, journey.destination_longitude)),
         ) if coordinates is not None
     ]
 

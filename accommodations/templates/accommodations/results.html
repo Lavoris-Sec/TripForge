@@ -27,7 +27,7 @@
                     · {{ item.latitude }}, {{ item.longitude }} · наличие на даты неизвестно
                     · получено <time datetime="{{ item.fetched_at }}">{{ item.fetched_at }}</time>
                     {% if item.source == "geonames" %}· снимок <a href="https://www.geonames.org/">GeoNames</a>
-                    {% else %}· © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>{% endif %}
+                    {% else %}· {% if item.source == "geoapify" %}<a href="https://www.geoapify.com/">Geoapify</a> · {% endif %}© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>{% endif %}
                     {% if can_save %}· <a href="{% url 'accommodations:reference_offer' trip.pk run.pk forloop.counter0 %}">Внести цену и вместимость</a>{% endif %}</li>
             {% endfor %}
         </ul>

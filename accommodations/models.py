@@ -40,6 +40,8 @@ class SourceListing(models.Model):
     included_guests = models.PositiveSmallIntegerField(null=True, blank=True)
     extra_guest_price = models.DecimalField(max_digits=9, decimal_places=2, null=True, blank=True)
     quote_scope = models.CharField(max_length=64, blank=True, default="")
+    coordinate_source = models.CharField(max_length=50, blank=True, default="")
+    coordinate_precision = models.CharField(max_length=16, blank=True, default="")
 
     class Meta:
         indexes = [models.Index(fields=["trip", "city_key", "provenance"], name="listing_trip_city_provenance")]

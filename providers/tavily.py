@@ -41,6 +41,8 @@ class SearchHit:
     fetched_at: datetime
     published: str | None = None
     linked_listings: tuple = ()
+    provider: str = "tavily"
+    enrichment: str = ""
 
 
 @dataclass

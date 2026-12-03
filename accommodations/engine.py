@@ -7,7 +7,7 @@ from functools import lru_cache
 from math import asin, cos, radians, sin, sqrt
 from time import monotonic
 
-from providers.contracts import Availability, Listing, PriceUnit, SearchCriteria
+from providers.contracts import WEB_SOURCES, Availability, Listing, PriceUnit, SearchCriteria
 from providers.search import mark_duplicates
 
 
@@ -40,7 +40,7 @@ def haversine_m(first: tuple[float, float], second: tuple[float, float]) -> floa
 
 def distinct_web_units(first: Listing, second: Listing) -> bool:
     """Keep ambiguous web ads at the same pin as separate choices, never as a pair."""
-    if first.source != "tavily" or second.source != "tavily":
+    if first.source not in WEB_SOURCES or second.source not in WEB_SOURCES:
         return True
     if first.latitude is None or (first.latitude, first.longitude) != (second.latitude, second.longitude):
         return True

@@ -98,7 +98,10 @@ class TripUpdateView(LoginRequiredMixin, OrganizerTripMixin, UpdateView):
                          if role in form.changed_data or f"{role}_point" in form.changed_data]
         if changed_roles:
             updates = {f"{role}_{axis}": None for role in changed_roles for axis in ("latitude", "longitude")}
-            Journey.objects.filter(trip=self.object).update(route={}, **updates)
+            journey = Journey.objects.filter(trip=self.object).first()
+            if journey:
+                sources = {key: value for key, value in journey.point_sources.items() if key not in changed_roles}
+                Journey.objects.filter(pk=journey.pk).update(route={}, point_sources=sources, **updates)
         services.save_verified_points(self.object, form.verified_points)
         if form.has_changed():
             notify_trip(self.object, "Параметры поездки изменены.", actor=self.request.user)

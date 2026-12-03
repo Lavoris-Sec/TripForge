@@ -20,7 +20,7 @@ from django.views.generic import FormView
 from accommodations.models import AccommodationPlan, SourceListing
 from accommodations.services import criteria_snapshot, run_search
 from itineraries.models import Deal, Place
-from providers.contracts import Diagnostic, SearchCriteria, SearchResult
+from providers.contracts import WEB_SOURCES, Diagnostic, SearchCriteria, SearchResult
 from providers.address import _address_parts
 from providers.fallback import FallbackManager
 from providers.heigit import RoutingUnavailable
@@ -69,7 +69,7 @@ class ManualReserveView(LoginRequiredMixin, FormView):
         }
         known_links = []
         if topic in {"price", "coordinates", "housing"}:
-            offers = self.trip.source_listings.filter(city_key=self.criteria.city.casefold(), source__in=("tavily", "osm"))
+            offers = self.trip.source_listings.filter(city_key=self.criteria.city.casefold(), source__in=WEB_SOURCES | {"osm"})
             if topic == "coordinates":
                 offers = offers.filter(latitude=None, longitude=None)
             for url in offers.order_by("-fetched_at").values_list("source_url", flat=True)[:3]:

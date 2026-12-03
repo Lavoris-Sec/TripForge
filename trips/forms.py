@@ -56,7 +56,7 @@ class TripForm(forms.ModelForm):
                 city, point = self.instance.endpoint(role)
                 self.initial[role] = city
                 self.initial[f"{role}_point"] = point
-            if settings.DADATA_API_KEY:
+            if settings.DADATA_API_KEY or settings.GEOAPIFY_API_KEY:
                 url = reverse("trips:address_suggestions")
                 self.fields[role].widget.attrs["data-suggest-url"] = url
                 self.fields[f"{role}_point"].widget.attrs.update({
@@ -82,7 +82,7 @@ class TripForm(forms.ModelForm):
                 data[point_field] = point
             token = data.get(f"{role}_choice")
             if self.user and token and role in data and point_field in data:
-                coordinates = selected_point(token, self.user.pk, city, point)
+                coordinates = selected_point(token, self.user.pk, city, point, with_source=True)
                 if coordinates is not None:
                     self.verified_points[role] = coordinates
         start, end = data.get("start_date"), data.get("end_date")

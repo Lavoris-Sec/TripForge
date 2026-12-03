@@ -127,6 +127,15 @@ class JourneyEditView(OrganizerForm):
         instance = Journey.objects.filter(trip=self.trip).first()
         return dict(super().get_form_kwargs(), instance=instance)
 
+    def form_valid(self, form):
+        for role in ("origin", "destination"):
+            if any(f"{role}_{axis}" in form.changed_data for axis in ("latitude", "longitude")):
+                if form.cleaned_data.get(f"{role}_latitude") is not None:
+                    form.instance.point_sources[role] = {"source": "manual", "precision": "selected"}
+                else:
+                    form.instance.point_sources.pop(role, None)
+        return super().form_valid(form)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         journey = context["form"].instance
@@ -330,12 +339,13 @@ def locate_journey(request, trip_id):
                 match = exact_endpoint(name, label, locate=geocode)
                 if match is None:
                     raise RoutingUnavailable("Уточните точку на карте.")
-                (longitude, latitude), _ = match
-                matches[role] = {"longitude": longitude, "latitude": latitude}
+                (longitude, latitude), source = match
+                matches[role] = {"longitude": longitude, "latitude": latitude, "source": source, "precision": "exact"}
             elif settings.HEIGIT_API_KEY:
-                matches[role] = geocode(name, city_only=True)
+                matches[role] = {**geocode(name, city_only=True), "source": "HeiGIT", "precision": "city"}
             elif (coordinates := city_point(name)) is not None:
-                matches[role] = {"longitude": coordinates[0], "latitude": coordinates[1]}
+                matches[role] = {"longitude": coordinates[0], "latitude": coordinates[1],
+                                 "source": "GeoNames", "precision": "city"}
             else:
                 raise RoutingUnavailable("Город отсутствует в локальном справочнике. Укажите его точку на карте.")
         except RoutingUnavailable as error:
@@ -352,7 +362,8 @@ def locate_journey(request, trip_id):
                     continue
                 setattr(journey, f"{role}_latitude", match["latitude"])
                 setattr(journey, f"{role}_longitude", match["longitude"])
-                journey.save(update_fields=[f"{role}_latitude", f"{role}_longitude"])
+                journey.point_sources[role] = {field: match[field] for field in ("source", "precision")}
+                journey.save(update_fields=[f"{role}_latitude", f"{role}_longitude", "point_sources"])
         messages.success(request, "Проверьте найденные точки на карте перед расчётом маршрута.")
     return response
 

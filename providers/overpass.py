@@ -118,6 +118,12 @@ def _sight_filters(interests):
     return filters or SIGHT_FILTERS
 
 
+def daily_hours(value):
+    """Keep only an unambiguous daily interval; weekly schedules need a parser."""
+    hours = re.fullmatch(r"((?:[01][0-9]|2[0-3]):[0-5][0-9])-((?:[01][0-9]|2[0-3]):[0-5][0-9])", str(value))
+    return dict(zip(("open_from", "open_until"), hours.groups(), strict=True)) if hours and hours[1] < hours[2] else {}
+
+
 def _sight_records(elements):
     results = []
     for record, tags in _named_elements(elements):
@@ -126,11 +132,7 @@ def _sight_records(elements):
         record["category"] = SIGHT_LABELS.get(record["category"], record["category"])
         street, number = (str(tags.get(tag, "")).strip() for tag in ("addr:street", "addr:housenumber"))
         record["address"] = " ".join(filter(None, (street, number)))[:200]
-        # A plain daily interval is safe to reuse. Weekly and seasonal rules need a parser.
-        hours = re.fullmatch(r"((?:[01][0-9]|2[0-3]):[0-5][0-9])-((?:[01][0-9]|2[0-3]):[0-5][0-9])",
-                             str(tags.get("opening_hours", "")))
-        if hours and hours[1] < hours[2]:
-            record["open_from"], record["open_until"] = hours.groups()
+        record.update(daily_hours(tags.get("opening_hours", "")))
         results.append(record)
     return results
 

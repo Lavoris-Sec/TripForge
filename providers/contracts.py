@@ -6,6 +6,8 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
 
+WEB_SOURCES = frozenset({"tavily", "exa", "serper", "firecrawl"})
+
 
 class Provenance(StrEnum):
     LIVE = "live"
@@ -78,6 +80,8 @@ class Listing:
     sleeping_places: int | None = None
     included_guests: int | None = None
     extra_guest_price: Decimal | None = None
+    coordinate_source: str = ""
+    coordinate_precision: str = ""
 
 
 @dataclass(frozen=True, slots=True)

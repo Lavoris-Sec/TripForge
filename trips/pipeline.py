@@ -3,6 +3,7 @@
 from dataclasses import replace
 from datetime import time, timedelta
 from decimal import Decimal
+from time import monotonic
 
 from django.db import transaction
 from django.forms.models import model_to_dict
@@ -14,6 +15,7 @@ from collaboration.services import notify_trip
 from itineraries import services as routing
 from itineraries.models import Deal, ItineraryDay, ItineraryStop, Journey, Place
 from itineraries.scheduling import propose_stops
+from providers import billing, geoapify
 from providers.address import AddressResolver
 from providers.cities import city_point
 from providers.contracts import Diagnostic, SearchCriteria, SearchResult
@@ -21,6 +23,7 @@ from providers.endpoints import exact_endpoint
 from providers.fallback import FallbackManager
 from providers.geonames import housing_references, place_references
 from providers.heigit import RoutingUnavailable, directions, geocode
+from providers.http import provider_deadline
 from providers.overpass import trip_discovery
 
 from . import intelligence
@@ -29,6 +32,7 @@ from .services import lock_trip_for
 
 MAX_DAYS = 14
 RUN_TTL = timedelta(minutes=5)
+NETWORK_SECONDS = 120
 
 
 def _step(run, name, status, detail, source="TripForge"):
@@ -59,6 +63,7 @@ def _trip_inputs(trip):
 
 def _locate(run, trip, journey):
     coordinates = {}
+    sources = {}
     search_center = None
     for role in ("origin", "destination"):
         name, label = trip.endpoint(role)
@@ -73,6 +78,7 @@ def _locate(run, trip, journey):
             match = exact_endpoint(name, label, locate=geocode)
             if match:
                 coordinates[role], source = match
+                sources[role] = {"source": source, "precision": "exact"}
                 _step(run, f"Координаты. {label}", "ok", "Точная точка найдена.", source)
             else:
                 _step(run, f"Координаты. {label}", "warning", "Точка не подтверждена. Укажите её на карте.")
@@ -88,16 +94,18 @@ def _locate(run, trip, journey):
         try:
             match = geocode(name, city_only=True)
             coordinates[role] = [match["longitude"], match["latitude"]]
+            sources[role] = {"source": "HeiGIT", "precision": "city"}
             _step(run, f"Координаты. {name}", "ok", "Город найден.", "HeiGIT")
         except RoutingUnavailable as error:
             fallback = city_point(name)
             if fallback is not None:
                 coordinates[role] = list(fallback)
+                sources[role] = {"source": "GeoNames", "precision": "city"}
             detail = f"{error} " + ("Взята точка из справочника." if fallback else "Укажите точку на карте.")
             _step(run, f"Координаты. {name}", "warning", detail, "HeiGIT / GeoNames")
         if role == "destination":
             search_center = coordinates.get(role)
-    return coordinates, search_center
+    return coordinates, search_center, sources
 
 
 def _geocode_housing(run, result, locator):
@@ -106,7 +114,7 @@ def _geocode_housing(run, result, locator):
     resolved = sum(value is not None for value in locator.attempted.values())
     _step(run, "Координаты жилья", "warning" if missing else "ok",
           f"Уточнено по адресу: {resolved} из {len(locator.attempted)}. Без координат: {missing}.",
-          "Источник / HeiGIT / Photon")
+          "Источник / геокодеры")
     return replace(result, records=tuple(records))
 
 
@@ -144,29 +152,41 @@ def _discover(run, trip, criteria, coordinates, interests, *, continuation):
               diagnostic.message, diagnostic.source)
     web_plans = web.stats.get("combinations")
     if not plan_exists and (not result.records or web_plans == 0):
-        references = fallback.attempt("housing", "GeoNames", lambda: housing_references(criteria.city, coordinates)) or ()
-        references = tuple({item.source_url: item for item in (*result.references, *references)}.values())
+        references = ()
+        if coordinates and billing.enabled("geoapify"):
+            references = fallback.attempt("housing", "Geoapify", lambda: geoapify.nearby(
+                criteria.city, coordinates, housing=True,
+            )) or ()
+        local = fallback.attempt("housing", "GeoNames", lambda: housing_references(criteria.city, coordinates)) or ()
+        references = tuple({item.source_url: item for item in (*result.references, *local, *references)}.values())
         result = replace(
             result, references=references,
             diagnostics=(*result.diagnostics, Diagnostic("geonames", "snapshot", f"Объектов: {len(references)}.")),
         )
         _step(run, "Резервный поиск жилья", "warning",
-              f"Справочных объектов без тарифов на даты поездки: {len(references)}.", "GeoNames")
+              f"Справочных объектов без тарифов на даты поездки: {len(references)}.", "Geoapify / GeoNames")
     if not (sights or web.places or saved_places):
-        sights = fallback.attempt("activities", "GeoNames", lambda: place_references(
+        if coordinates and billing.enabled("geoapify"):
+            categories = {"музе": "entertainment.museum", "парк": "leisure.park", "кафе": "catering.cafe",
+                          "ресторан": "catering.restaurant"}
+            category = next((value for word, value in categories.items() if word in interests.casefold()), None)
+            sights = fallback.attempt("activities", "Geoapify", lambda: geoapify.nearby(
+                criteria.city, coordinates, category=category,
+            )) or []
+        sights = sights or fallback.attempt("activities", "GeoNames", lambda: place_references(
             criteria.city, coordinates, interests=interests,
         )) or []
-        detail = f"Мест в локальной выгрузке: {len(sights)}."
+        detail = f"Мест из резервных источников: {len(sights)}."
         if not sights and interests.strip():
             sights = fallback.attempt("activities_unfiltered", "GeoNames", lambda: place_references(
                 criteria.city, coordinates,
             )) or []
             detail = f"Совпадений с интересами нет. Других мест поблизости: {len(sights)}."
-        _step(run, "Поиск мест", "warning", detail, "GeoNames")
+        _step(run, "Поиск мест", "ok" if sights else "warning", detail, "Geoapify / GeoNames")
     else:
         _step(run, "Поиск мест", "ok", f"Мест: {len(sights)}.", "OpenStreetMap")
     _step(run, "Скидки", "ok" if web.deals or saved_discounts else "warning",
-          f"Новых акций со сроком окончания не раньше даты выезда: {len(web.deals)}.", "Tavily")
+          f"Новых акций со сроком окончания не раньше даты выезда: {len(web.deals)}.", "Поисковые источники")
     missing_new_hours = any(place.get("open_from") is None or place.get("open_until") is None
                             for place in (*sights, *web.places))
     if missing_new_hours or (saved_places and not has_hours):
@@ -187,9 +207,13 @@ def _route(run, trip, journey, coordinates):
     try:
         route = directions(profile, signature["points"])
     except RoutingUnavailable as error:
-        _step(run, "Маршрут", "warning", str(error), "HeiGIT")
-        return
-    _step(run, "Маршрут", "ok", f"Длина маршрута: {route['meters']} м.", "HeiGIT")
+        route = FallbackManager(attempts=1, seconds=7).attempt(
+            "route", "Geoapify", lambda: geoapify.directions(profile, signature["points"]),
+        ) if billing.enabled("geoapify") else None
+        if route is None:
+            _step(run, "Маршрут", "warning", str(error), "HeiGIT / Geoapify")
+            return
+    _step(run, "Маршрут", "ok", f"Длина маршрута: {route['meters']} м.", route.get("source", "HeiGIT"))
     return {**route, "input": signature}
 
 
@@ -226,7 +250,7 @@ def _schedule(trip, sights, interests, housing_total):
 
 
 @transaction.atomic
-def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web):
+def _store(run, user, trip_snapshot, journey_inputs, coordinates, sources, route, result, sights, interests, web):
     trip = lock_trip_for(user, run.trip_id, organizer=True).trip
     journey = Journey.objects.filter(trip=trip).first()
     run.refresh_from_db()
@@ -240,6 +264,7 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result,
     for role, (longitude, latitude) in coordinates.items():
         setattr(journey, f"{role}_longitude", longitude)
         setattr(journey, f"{role}_latitude", latitude)
+    journey.point_sources.update(sources)
     if route is not None:
         journey.route = route
     if coordinates or route is not None:
@@ -317,16 +342,21 @@ def generate(user, trip_id, *, mode=PipelineRun.Mode.BALANCED, continuation=Fals
         membership__trip=trip, membership__status=MemberStatus.ACTIVE,
     ).values_list("interests", flat=True)))
     journey = old_journey or Journey(trip=trip)
+    previous_deadline = provider_deadline.get()
+    deadline = monotonic() + NETWORK_SECONDS
+    deadline_token = provider_deadline.set(min(previous_deadline, deadline) if previous_deadline is not None else deadline)
     try:
-        coordinates, search_center = _locate(run, trip, journey)
+        coordinates, search_center, sources = _locate(run, trip, journey)
         result, sights, web = _discover(run, trip, criteria, search_center, interests,
                                         continuation=continuation)
         route = _route(run, trip, journey, coordinates)
-        _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web)
+        _store(run, user, trip_snapshot, journey_inputs, coordinates, sources, route, result, sights, interests, web)
     except Exception:
         run.refresh_from_db()
         if run.status == PipelineRun.Status.RUNNING:
             _step(run, "Сохранение", "error", "Выполнение прервано. Проверьте состояние поездки и повторите запуск.")
             _finish(run, PipelineRun.Status.FAILED)
         raise
+    finally:
+        provider_deadline.reset(deadline_token)
     return run

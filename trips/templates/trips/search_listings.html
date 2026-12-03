@@ -21,11 +21,14 @@
                 {% elif card.availability == "unavailable" %}· источник указал недоступность
                 {% else %}· доступность на даты требует проверки{% endif %}
             </p>
-            {% if card.coordinate_source %}<p>Координаты: {{ card.coordinate_source }}.</p>{% endif %}
+            {% if card.coordinate_source %}<p>Координаты:
+                {% if card.coordinate_source == "Geoapify / OpenStreetMap" %}<a href="https://www.geoapify.com/">Geoapify</a> / <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>
+                {% elif card.coordinate_source == "LocationIQ / OpenStreetMap" %}<a href="https://locationiq.com/">Search by LocationIQ.com</a> / <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>
+                {% else %}{{ card.coordinate_source }}{% endif %}.</p>{% endif %}
             {% if card.missing %}<p>Требуют уточнения: {{ card.missing|join:", " }}.</p>{% endif %}
             {% if card.exclusion %}<p>{{ card.exclusion }}</p>{% endif %}
             {% if card.facts %}
-                <details><summary>Фрагменты источника</summary><ul>
+                <details><summary>{% if card.retrieval == "tavily" and not card.enrichment %}Фрагменты источника{% else %}Проверка данных источника{% endif %}</summary><ul>
                     {% if card.facts.price %}<li>Цена · {{ card.facts.price }}</li>{% endif %}
                     {% if card.facts.capacity %}<li>Вместимость · {{ card.facts.capacity }}</li>{% endif %}
                     {% if card.facts.unit %}<li>Период оплаты · {{ card.facts.unit }}</li>{% endif %}
