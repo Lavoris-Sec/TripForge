@@ -123,7 +123,8 @@ class IntelligenceTests(TestCase):
         self.assertLessEqual(run.search_stats["reserved"], 10)
         self.assertEqual(run.search_stats["eligible"], 2)
         self.assertEqual(run.search_stats["located"], 2)
-        self.assertEqual(SearchCounter.objects.get(pk=f"trip:{trip.pk}").used, run.search_stats["reserved"])
+        self.assertLessEqual(SearchCounter.objects.get(pk=f"trip:{trip.pk}").used, run.search_stats["reserved"])
+        self.assertEqual(SearchCounter.objects.get(pk=f"reported:trip:{trip.pk}").used, run.search_stats["reported"])
 
     @override_settings(TRIPFORGE_SEARCH_MONTHLY_LIMIT=2, TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP=1)
     @patch("providers.tavily.fetch_json", return_value={"results": []})
@@ -195,7 +196,7 @@ class IntelligenceTests(TestCase):
         })
         self.assertIsNone(unverified)
 
-    @override_settings(TRIPFORGE_SEARCH_MONTHLY_LIMIT=3, TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP=3)
+    @override_settings(TRIPFORGE_SEARCH_MONTHLY_LIMIT=2, TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP=3)
     @patch("providers.tavily.fetch_json")
     def test_extract_and_advanced_reserve_different_costs_and_only_keep_matching_urls(self, fetch):
         self.client.post(reverse("trips:create"), self.trip_data)
@@ -214,7 +215,25 @@ class IntelligenceTests(TestCase):
         with self.assertRaises(tavily.SearchUnavailable):
             tavily.search(trip.pk, "ещё один", usage=usage)
         self.assertEqual((usage.extract_requests, usage.search_requests, usage.reserved, usage.reported), (1, 1, 3, 2))
-        self.assertEqual(SearchCounter.objects.get(key__startswith="month:").used, 3)
+        self.assertEqual(SearchCounter.objects.get(key__startswith="month:").used, 2)
+
+    @override_settings(TRIPFORGE_SEARCH_MONTHLY_LIMIT=3, TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP=1,
+                       TRIPFORGE_SEARCH_CONTINUATION_CREDITS=1)
+    @patch("providers.tavily.fetch_json", return_value={"results": [], "usage": {"credits": 1}})
+    def test_explicit_continuation_can_use_monthly_trip_allowance(self, fetch):
+        self.client.post(reverse("trips:create"), self.trip_data)
+        trip = Trip.objects.get()
+        tavily.search(trip.pk, "Первый поиск")
+        with self.assertRaises(tavily.SearchUnavailable) as initial:
+            tavily.search(trip.pk, "Продолжение")
+        self.assertEqual(initial.exception.code, "trip_limit")
+        usage = tavily.Usage(continuation=True)
+        tavily.search(trip.pk, "Продолжение", usage=usage)
+        with self.assertRaises(tavily.SearchUnavailable) as repeated:
+            tavily.search(trip.pk, "Ещё одно продолжение", usage=usage)
+        self.assertEqual(repeated.exception.code, "continuation_limit")
+        self.assertEqual(SearchCounter.objects.get(key__startswith="month:").used, 2)
+        self.assertEqual(fetch.call_count, 2)
 
     def test_separate_price_and_capacity_and_json_ld(self):
         start = timezone.localdate()

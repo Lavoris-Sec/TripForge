@@ -77,7 +77,7 @@ class VerifiedOfferView(ListingImportView):
     form_class = VerifiedOfferForm
 
     def get_form_kwargs(self):
-        return {**super().get_form_kwargs(), "city": self.trip.destination}
+        return {**super().get_form_kwargs(), "city": self.trip.search_city}
 
     def get_initial(self):
         run_id = self.kwargs.get("run_id")
@@ -120,7 +120,10 @@ def search_online(request, trip_id):
         messages.warning(request, "Для поиска по открытым данным создайте обычную поездку.")
         return redirect("accommodations:housing", trip_id=trip_id)
     snapshot = services.criteria_snapshot(trip)
-    criteria = SearchCriteria(trip.destination, trip.start_date, trip.end_date, trip.planned_guests)
+    if not trip.search_city:
+        messages.warning(request, "Укажите город назначения, чтобы найти жильё.")
+        return redirect("accommodations:housing", trip_id=trip_id)
+    criteria = SearchCriteria(trip.search_city, trip.start_date, trip.end_date, trip.planned_guests)
     coordinates = services.online_coordinates(trip)
     source_result = OpenStreetMapHousing(coordinates).search(criteria)
     if not source_result.records and not source_result.references:
@@ -148,7 +151,10 @@ def search_brave(request, trip_id):
     trip = trip_membership(request.user, trip_id, organizer=True).trip
     if trip.is_demo:
         return redirect("accommodations:housing", trip_id=trip_id)
-    criteria = SearchCriteria(trip.destination, trip.start_date, trip.end_date, trip.planned_guests)
+    if not trip.search_city:
+        messages.warning(request, "Укажите город назначения, чтобы найти жильё.")
+        return redirect("accommodations:housing", trip_id=trip_id)
+    criteria = SearchCriteria(trip.search_city, trip.start_date, trip.end_date, trip.planned_guests)
     try:
         links = discover_links(criteria)
     except ProviderUnavailable as error:

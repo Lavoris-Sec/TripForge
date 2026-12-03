@@ -27,44 +27,85 @@ document.addEventListener("submit", (event) => {
 
 window.addEventListener("pageshow", resetPendingForms);
 
+async function generateTrip(form, progress) {
+    let finished = false;
+    let timer;
+    const poll = async () => {
+        try {
+            const response = await fetch(form.dataset.pipelineStatus, {cache: "no-store"});
+            if (response.ok && !response.redirected) {
+                const markup = await response.text();
+                if (!finished && markup.trim() && progress.innerHTML !== markup) progress.innerHTML = markup;
+            }
+        } catch {
+            // A failed progress request must not interrupt the generation POST.
+        } finally {
+            if (!finished) timer = window.setTimeout(poll, 1200);
+        }
+    };
+    progress.textContent = "Уточняем города и точки поездки.";
+    timer = window.setTimeout(poll, 400);
+    try {
+        const response = await fetch(form.action, {method: "POST", body: new FormData(form)});
+        if (!response.ok || !response.redirected) throw new Error("Generation request failed");
+        window.location.assign(response.url);
+    } finally {
+        finished = true;
+        window.clearTimeout(timer);
+    }
+}
+
 const generationForm = document.querySelector("form[data-pipeline-status]");
 if (generationForm) {
     const progress = document.getElementById("pipeline-progress");
-    let active = false;
     generationForm.addEventListener("submit", async (event) => {
         event.preventDefault();
-        if (active) return;
-        active = true;
-        let finished = false;
-        let timer;
-        const poll = async () => {
-            try {
-                const response = await fetch(generationForm.dataset.pipelineStatus, {cache: "no-store"});
-                if (response.ok && !response.redirected) {
-                    const markup = await response.text();
-                    if (!finished && progress.innerHTML !== markup) progress.innerHTML = markup;
-                }
-            } catch {
-                // A failed progress request must not interrupt the generation POST.
-            } finally {
-                if (!finished) timer = window.setTimeout(poll, 1200);
-            }
-        };
-        timer = window.setTimeout(poll, 400);
+        if (generationForm.getAttribute("aria-busy") === "true") return;
         try {
-            const response = await fetch(generationForm.action, {
-                method: "POST",
-                body: new FormData(generationForm),
-            });
-            if (!response.ok || !response.redirected) throw new Error("Generation request failed");
-            window.location.assign(response.url);
+            await generateTrip(generationForm, progress);
         } catch {
-            progress.insertAdjacentText("afterbegin", "Запрос прервался. Обновите страницу для проверки результата. ");
+            progress.textContent = "Запрос прервался. Обновите страницу для проверки результата.";
             resetPendingForms();
-            active = false;
-        } finally {
-            finished = true;
-            window.clearTimeout(timer);
+        }
+    });
+}
+
+const createForm = document.querySelector("form[data-trip-create]");
+if (createForm) {
+    createForm.addEventListener("submit", async (event) => {
+        if (event.submitter?.name !== "generate") return;
+        event.preventDefault();
+        if (createForm.getAttribute("aria-busy") === "true") return;
+        const progress = document.getElementById("pipeline-progress");
+        progress.textContent = "Сохраняем параметры поездки.";
+        let detailUrl;
+        try {
+            // FormData omits the submit button. Saving first gives polling a concrete trip ID.
+            const data = new FormData(createForm);
+            const response = await fetch(createForm.action, {method: "POST", body: data});
+            if (!response.ok) throw new Error("Trip save failed");
+            const page = new DOMParser().parseFromString(await response.text(), "text/html");
+            if (!response.redirected) {
+                const validated = page.querySelector("form[data-trip-create]");
+                if (!validated) throw new Error("Missing validation details");
+                createForm.innerHTML = validated.innerHTML;
+                createForm.querySelector(".errorlist")?.scrollIntoView();
+                resetPendingForms();
+                return;
+            }
+            detailUrl = response.url;
+            const nextForm = page.querySelector("form[data-pipeline-status]");
+            if (!nextForm) throw new Error("Missing generation form");
+            nextForm.action = new URL(nextForm.getAttribute("action"), detailUrl).href;
+            nextForm.dataset.pipelineStatus = new URL(nextForm.dataset.pipelineStatus, detailUrl).href;
+            nextForm.elements.search_mode.value = data.get("search_mode");
+            await generateTrip(nextForm, progress);
+        } catch {
+            if (detailUrl) window.location.assign(detailUrl);
+            else {
+                progress.textContent = "Не удалось получить подтверждение. Проверьте раздел «Мои поездки» перед повтором.";
+                resetPendingForms();
+            }
         }
     });
 }

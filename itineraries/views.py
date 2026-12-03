@@ -11,6 +11,7 @@ from django.views.generic import FormView
 
 from collaboration.services import notify_trip
 from providers.cities import city_point
+from providers.endpoints import exact_endpoint
 from providers.geonames import place_references
 from providers.heigit import RoutingUnavailable, directions, geocode
 from providers.overpass import nearby_sights
@@ -49,7 +50,7 @@ def journey(request, trip_id):
         "map_data": _map_context(markers, route), "route": route,
         "can_route": profile is not None and len(markers) == 2,
         "can_locate": len(markers) < 2 and not trip.is_demo and (
-            bool(settings.HEIGIT_API_KEY) or city_point(trip.origin) is not None or city_point(trip.destination) is not None
+            bool(settings.HEIGIT_API_KEY) or bool(city_point(trip.endpoint("origin")[0]) or city_point(trip.search_city))
         ),
     })
 
@@ -118,12 +119,27 @@ class OrganizerForm(LoginRequiredMixin, FormView):
 
 class JourneyEditView(OrganizerForm):
     form_class = JourneyForm
+    template_name = "itineraries/journey_edit.html"
     title = "Точки и параметры поездки"
     destination = "itineraries:journey"
 
     def get_form_kwargs(self):
         instance = Journey.objects.filter(trip=self.trip).first()
         return dict(super().get_form_kwargs(), instance=instance)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        journey = context["form"].instance
+        context["map_data"] = {
+            "markers": services.journey_markers(self.trip, journey), "line": [], "editable": True,
+            "center": city_point(self.trip.search_city) or city_point(self.trip.endpoint("origin")[0]),
+        }
+        return context
+
+    def render_to_response(self, context, **response_kwargs):
+        response = super().render_to_response(context, **response_kwargs)
+        response["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        return response
 
 
 class PlaceCreateView(OrganizerForm):
@@ -304,13 +320,19 @@ def locate_journey(request, trip_id):
     if trip.is_demo:
         return response
     journey = Journey.objects.filter(trip=trip).first()
-    labels = {"origin": trip.origin, "destination": trip.destination}
+    labels = {role: trip.endpoint(role) for role in ("origin", "destination")}
     matches = {}
-    for role, name in labels.items():
+    for role, (name, label) in labels.items():
         if journey and services.point(getattr(journey, f"{role}_latitude"), getattr(journey, f"{role}_longitude")):
             continue
         try:
-            if settings.HEIGIT_API_KEY:
+            if label:
+                match = exact_endpoint(name, label, locate=geocode)
+                if match is None:
+                    raise RoutingUnavailable("Уточните точку на карте.")
+                (longitude, latitude), _ = match
+                matches[role] = {"longitude": longitude, "latitude": latitude}
+            elif settings.HEIGIT_API_KEY:
                 matches[role] = geocode(name, city_only=True)
             elif (coordinates := city_point(name)) is not None:
                 matches[role] = {"longitude": coordinates[0], "latitude": coordinates[1]}
@@ -321,7 +343,7 @@ def locate_journey(request, trip_id):
     if matches:
         with transaction.atomic():
             trip = lock_trip_for(request.user, trip_id, organizer=True).trip
-            if labels != {"origin": trip.origin, "destination": trip.destination}:
+            if any(trip.endpoint(role) != endpoint for role, endpoint in labels.items()):
                 messages.warning(request, "Города изменились. Запустите геокодирование ещё раз.")
                 return response
             journey, _ = Journey.objects.get_or_create(trip=trip)
@@ -340,8 +362,9 @@ def locate_journey(request, trip_id):
 def load_sights(request, trip_id):
     trip = trip_membership(request.user, trip_id, organizer=True).trip
     model = Journey.objects.filter(trip=trip).first()
-    coordinates = services.point(model.destination_latitude, model.destination_longitude) if model else None
-    city, interests = trip.destination, trip.interests
+    city, interests = trip.search_city, trip.interests
+    coordinates = city_point(city) or (services.point(model.destination_latitude, model.destination_longitude)
+                                       if model and not trip.endpoint("destination")[1] else None)
     if trip.is_demo:
         messages.warning(request, "Для живого поиска мест создайте обычную поездку.")
         return redirect("itineraries:activities", trip_id=trip_id)
@@ -356,8 +379,10 @@ def load_sights(request, trip_id):
     with transaction.atomic():
         trip = lock_trip_for(request.user, trip_id, organizer=True).trip
         current = Journey.objects.filter(trip=trip).first()
-        current_coordinates = services.point(current.destination_latitude, current.destination_longitude) if current else None
-        if current_coordinates != coordinates or (trip.destination, trip.interests) != (city, interests):
+        current_coordinates = city_point(trip.search_city) or (
+            services.point(current.destination_latitude, current.destination_longitude)
+            if current and not trip.endpoint("destination")[1] else None)
+        if current_coordinates != coordinates or (trip.search_city, trip.interests) != (city, interests):
             messages.warning(request, "Параметры поиска изменились. Запустите поиск ещё раз.")
             return redirect("itineraries:activities", trip_id=trip_id)
         for sight in results:

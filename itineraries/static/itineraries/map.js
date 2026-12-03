@@ -23,7 +23,28 @@ if (mapContainer && window.L) {
         const route = L.polyline(coordinates, {color: "#006451"}).addTo(map);
         bounds.extend(route.getBounds());
     }
-    map.fitBounds(bounds, {padding: [24, 24], maxZoom: 15});
+    const destinationInput = document.getElementById("id_destination_latitude");
+    if (data.editable && data.center && !destinationInput?.value) {
+        map.setView([data.center[1], data.center[0]], 13);
+    } else if (bounds.isValid()) {
+        map.fitBounds(bounds, {padding: [24, 24], maxZoom: 15});
+    } else if (data.center) {
+        map.setView([data.center[1], data.center[0]], 13);
+    }
+    if (data.editable) {
+        const role = document.getElementById("map-point-role");
+        const status = document.getElementById("map-point-status");
+        const selected = {};
+        map.on("click", ({latlng}) => {
+            const latitude = document.getElementById(`id_${role.value}_latitude`);
+            const longitude = document.getElementById(`id_${role.value}_longitude`);
+            latitude.value = latlng.lat.toFixed(6);
+            longitude.value = latlng.lng.toFixed(6);
+            if (selected[role.value]) selected[role.value].setLatLng(latlng);
+            else selected[role.value] = L.marker(latlng, {opacity: 0.75}).addTo(map);
+            status.textContent = "Точка выбрана. Сохраните параметры маршрута.";
+        });
+    }
 } else if (mapContainer) {
     mapContainer.hidden = true;
     errorMessage.hidden = false;

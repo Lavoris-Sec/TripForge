@@ -4,6 +4,7 @@ from django import forms
 from django.utils import timezone
 
 from core.form_fields import CalendarDateField
+from providers.cities import split_endpoint
 
 from .models import HOUSING_CHOICES, BudgetMode, PipelineRun, Preference, Trip
 
@@ -27,7 +28,7 @@ class TripForm(forms.ModelForm):
     class Meta:
         model = Trip
         fields = (
-            "title", "origin", "destination", "start_date", "end_date", "planned_guests",
+            "title", "origin", "origin_point", "destination", "destination_point", "start_date", "end_date", "planned_guests",
             "budget_mode", "budget", "housing_budget", "transport", "housing_types",
             "max_distance_m", "interests",
         )
@@ -42,9 +43,29 @@ class TripForm(forms.ModelForm):
             self.fields["start_date"].widget.attrs["min"] = today
             self.fields["end_date"].widget.attrs["min"] = today
         self.fields["end_date"].widget.attrs["data-after"] = self["start_date"].id_for_label
+        for role in ("origin", "destination"):
+            self.fields[f"{role}_point"].help_text = "Необязательно. Улица и дом, учреждение, вокзал, гостиница или достопримечательность."
+            if not self.instance._state.adding:
+                city, point = self.instance.endpoint(role)
+                self.initial[role] = city
+                self.initial[f"{role}_point"] = point
 
     def clean(self):
         data = super().clean()
+        for role in ("origin", "destination"):
+            if role not in data:
+                continue
+            city, inferred_point = split_endpoint(data[role])
+            point_field = f"{role}_point"
+            point = " ".join((data.get(point_field) or inferred_point).split())
+            if not city or any(char in city for char in "<>"):
+                self.add_error(role, "Укажите город. Адрес или учреждение можно вписать в поле точки.")
+            if any(char in point for char in "<>"):
+                self.add_error(point_field, "Укажите точку без угловых скобок.")
+            if role in data:
+                data[role] = city
+            if point_field not in self.errors:
+                data[point_field] = point
         start, end = data.get("start_date"), data.get("end_date")
         if start is not None and self.instance._state.adding and start < timezone.localdate():
             self.add_error("start_date", "Для новой поездки дата начала должна быть сегодня или позже.")
@@ -58,13 +79,6 @@ class TripForm(forms.ModelForm):
             if total is not None and housing > total:
                 self.add_error("housing_budget", "Бюджет жилья превышает общий бюджет группы.")
         return data
-
-    def clean_destination(self):
-        destination = " ".join(self.cleaned_data["destination"].split())
-        if any(character in destination for character in "<>"):
-            raise forms.ValidationError("Укажите название города без угловых скобок.")
-        return destination
-
 
 class TripDescriptionForm(forms.Form):
     description = forms.CharField(label="Описание поездки", max_length=2000, widget=forms.Textarea(attrs={"rows": 6}))

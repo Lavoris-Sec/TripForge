@@ -27,9 +27,10 @@ MARKDOWN_LINK = re.compile(r"(?<!!)\[([^\[\]\n]{1,160})\]\(([^ )\n]{1,1000})\)")
 
 
 class SearchUnavailable(Exception):
-    def __init__(self, message, *, stop=True):
+    def __init__(self, message, *, stop=True, code="unavailable"):
         super().__init__(message)
         self.stop = stop
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,7 @@ class Usage:
     unreported_requests: int = 0
     reused: int = 0
     max_credits: int = 10
+    continuation: bool = False
 
 
 def plain_text(value, limit):
@@ -114,21 +116,40 @@ def _listing_text(body):
 
 
 @transaction.atomic
-def reserve_credit(trip_id, credits=1):
+def reserve_credit(trip_id, credits=1, *, continuation=False):
     if credits not in (1, 2):
         raise ValueError("Неподдерживаемая стоимость запроса Tavily.")
     month = timezone.now().strftime("%Y-%m")
-    for key, limit in (
-        (f"month:{month}", settings.TRIPFORGE_SEARCH_MONTHLY_LIMIT),
-        (f"trip:{trip_id}", settings.TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP),
-    ):
+    def take(key, limit):
         SearchCounter.objects.get_or_create(key=key)
-        if not SearchCounter.objects.filter(key=key, used__lte=limit - credits).update(used=F("used") + credits):
-            raise SearchUnavailable("Исчерпан лимит кредитов Tavily для поездки или текущего месяца.")
+        return SearchCounter.objects.filter(key=key, used__lte=limit - credits).update(used=F("used") + credits)
+
+    month_key = f"month:{month}"
+    if not take(month_key, settings.TRIPFORGE_SEARCH_MONTHLY_LIMIT):
+        raise SearchUnavailable("Исчерпан месячный лимит приложения.", code="month_limit", stop=credits == 1)
+    trip_key = f"trip:{trip_id}"
+    if not take(trip_key, settings.TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP):
+        if not continuation:
+            raise SearchUnavailable("Достигнут основной лимит поездки. Для дополнительного поиска нажмите «Продолжить поиск».",
+                                    code="trip_limit", stop=credits == 1)
+        trip_key = f"trip-extra:{trip_id}:{month}"
+        if not take(trip_key, settings.TRIPFORGE_SEARCH_CONTINUATION_CREDITS):
+            raise SearchUnavailable("Дополнительный лимит поездки на текущий месяц исчерпан.",
+                                    code="continuation_limit", stop=credits == 1)
+    return month_key, trip_key
 
 
 @transaction.atomic
-def _claim(trip_id, key, credits):
+def _settle(reservation, reserved, reported):
+    difference = reserved - reported
+    SearchCounter.objects.filter(key__in=reservation).update(used=F("used") - difference)
+    for key in reservation:
+        meter, _ = SearchCounter.objects.get_or_create(key=f"reported:{key}")
+        SearchCounter.objects.filter(pk=meter.pk).update(used=F("used") + reported)
+
+
+@transaction.atomic
+def _claim(trip_id, key, credits, *, continuation=False):
     now = timezone.now()
     row, created = SearchResponse.objects.select_for_update().get_or_create(
         key=key, defaults={"trip_id": trip_id, "expires_at": now + REQUEST_LEASE},
@@ -136,13 +157,13 @@ def _claim(trip_id, key, credits):
     if not created and row.expires_at > now:
         if row.hits is None:
             raise SearchUnavailable("Этот запрос Tavily уже выполняется.")
-        return row.hits
-    reserve_credit(trip_id, credits)
+        return row.hits, None
+    reservation = reserve_credit(trip_id, credits, continuation=continuation)
     if not created:
         row.hits = None
         row.expires_at = now + REQUEST_LEASE
         row.save(update_fields=["hits", "expires_at"])
-    return None
+    return None, reservation
 
 
 def _request(trip_id, endpoint, payload, parser, *, credits, usage, timeout):
@@ -155,14 +176,14 @@ def _request(trip_id, endpoint, payload, parser, *, credits, usage, timeout):
         usage.reused += 1
         return _deserialize(cached.hits)
     if usage.reserved + credits > usage.max_credits:
-        raise SearchUnavailable("Достигнут предел кредитов для выбранного режима.", stop=False)
-    if cache.get("tavily:cooldown"):
-        raise SearchUnavailable("Tavily временно ограничил запросы.")
+        raise SearchUnavailable("Достигнут предел кредитов для текущего запуска.", stop=False, code="run_limit")
+    if cooldown := cache.get("tavily:cooldown"):
+        raise SearchUnavailable("Tavily временно ограничил поиск.", code=cooldown if isinstance(cooldown, str) else "provider_rate")
     throttle_key = f"tavily:minute:{now:%Y%m%d%H%M}"
     if not cache.add(throttle_key, 1, 120) and cache.incr(throttle_key) > 30:
         raise SearchUnavailable("Достигнут минутный лимит поисковых запросов.")
     try:
-        stored = _claim(trip_id, key, credits)
+        stored, reservation = _claim(trip_id, key, credits, continuation=usage.continuation)
     except OperationalError:
         raise SearchUnavailable("Счётчик запросов временно занят. Повторите запуск позже.") from None
     if stored is not None:
@@ -184,15 +205,25 @@ def _request(trip_id, endpoint, payload, parser, *, credits, usage, timeout):
             raise TypeError
         result = parser(rows, timezone.now())
     except ProviderResponseError as error:
-        if error.status in (429, 432, 433, 434):
-            cache.set("tavily:cooldown", True, 300)
-        message = "Tavily временно недоступен." if error.status is None else f"Tavily вернул HTTP {error.status}."
-        raise SearchUnavailable(message, stop=error.status is not None and error.status < 500) from None
+        code = {429: "provider_rate", 432: "provider_quota", 433: "provider_quota",
+                434: "provider_busy"}.get(error.status, "unavailable")
+        if code != "unavailable":
+            cache.set("tavily:cooldown", code, 300)
+        messages = {
+            "provider_rate": "Tavily ограничил частоту запросов. Повторите поиск позже.",
+            "provider_quota": "Tavily сообщил об исчерпании квоты аккаунта или ключа.",
+            "provider_busy": "Tavily временно ограничил получение свежих данных.",
+        }
+        message = messages.get(code, "Tavily временно недоступен.")
+        if error.status is not None:
+            message += f" HTTP {error.status}."
+        raise SearchUnavailable(message, code=code, stop=error.status is not None and error.status < 500) from None
     except (KeyError, TypeError):
         raise SearchUnavailable("Не удалось прочитать результаты Tavily.", stop=False) from None
     finally:
         if type(reported) is int and reported >= 0:
             usage.reported += reported
+            _settle(reservation, credits, reported)
         else:
             usage.unreported_requests += 1
     SearchResponse.objects.filter(pk=key).update(

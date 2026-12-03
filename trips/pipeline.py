@@ -17,6 +17,7 @@ from itineraries.scheduling import propose_stops
 from providers.address import AddressResolver
 from providers.cities import city_point
 from providers.contracts import Diagnostic, SearchCriteria, SearchResult
+from providers.endpoints import exact_endpoint
 from providers.geonames import housing_references, place_references
 from providers.heigit import RoutingUnavailable, directions, geocode
 from providers.overpass import trip_discovery
@@ -57,11 +58,31 @@ def _trip_inputs(trip):
 
 def _locate(run, trip, journey):
     coordinates = {}
-    for role, name in (("origin", trip.origin), ("destination", trip.destination)):
+    search_center = None
+    for role in ("origin", "destination"):
+        name, label = trip.endpoint(role)
         existing = routing.point(getattr(journey, f"{role}_latitude"), getattr(journey, f"{role}_longitude"))
+        if role == "destination":
+            search_center = city_point(name) or (existing if not label else None)
         if existing is not None:
             coordinates[role] = existing
-            _step(run, f"Координаты. {name}", "ok", "Использованы точки поездки.")
+            _step(run, f"Координаты. {label or name}", "ok", "Использованы точки поездки.")
+            continue
+        if label:
+            match = exact_endpoint(name, label, locate=geocode)
+            if match:
+                coordinates[role], source = match
+                _step(run, f"Координаты. {label}", "ok", "Точная точка найдена.", source)
+            else:
+                _step(run, f"Координаты. {label}", "warning", "Точка не подтверждена. Укажите её на карте.")
+            if role == "destination" and not search_center and name:
+                try:
+                    center = geocode(name, city_only=True)
+                    search_center = [center["longitude"], center["latitude"]]
+                except RoutingUnavailable:
+                    pass
+            continue
+        if not name:
             continue
         try:
             match = geocode(name, city_only=True)
@@ -73,7 +94,9 @@ def _locate(run, trip, journey):
                 coordinates[role] = list(fallback)
             detail = f"{error} " + ("Взята точка из справочника." if fallback else "Укажите точку на карте.")
             _step(run, f"Координаты. {name}", "warning", detail, "HeiGIT / GeoNames")
-    return coordinates
+        if role == "destination":
+            search_center = coordinates.get(role)
+    return coordinates, search_center
 
 
 def _geocode_housing(run, result, locator):
@@ -87,6 +110,9 @@ def _geocode_housing(run, result, locator):
 
 
 def _discover(run, trip, criteria, coordinates, interests, *, continuation):
+    if criteria is None:
+        _step(run, "Поиск жилья и мест", "warning", "Укажите город назначения, чтобы выполнить поиск.")
+        return SearchResult(complete=False), [], intelligence.Discoveries(SearchResult())
     group = 5 <= criteria.guests <= 10
     locator = AddressResolver(locate=geocode, max_addresses=10 if group else 6, max_photon=5 if group else 2)
     seed = housing_index.reusable_offers(trip) if continuation else ()
@@ -222,10 +248,12 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result,
     unknown_hours = sum(stop.place.open_from is None or stop.place.open_until is None for stop in stops)
     _step(run, "План по дням", "ok" if stops and len(days) == span and not unknown_hours else "warning",
           f"Дней: {len(days)} из {span}. Посещений: {len(stops)}. Требуют проверки часов работы: {unknown_hours}.")
+    has_activity_cost = any(stop.place.cost is not None for stop in stops)
     run.budget = {
         "group": str(trip.total_budget), "housing": str(housing_total) if plan else None,
-        "housing_estimated": plan.estimated_price if plan else None, "activities": str(known_cost),
-        "known_total": f"{housing_total + known_cost:.2f}",
+        "housing_estimated": plan.estimated_price if plan else None,
+        "activities": str(known_cost) if has_activity_cost else None,
+        "known_total": f"{housing_total + known_cost:.2f}" if plan or has_activity_cost else None,
         "unknown_activities": sum(stop.place.cost is None for stop in stops),
     }
     _step(run, "Предварительный бюджет", "warning", "Стоимость транспорта и питания требует отдельной проверки.")
@@ -253,7 +281,8 @@ def generate(user, trip_id, *, mode=PipelineRun.Mode.BALANCED, continuation=Fals
         old_journey = Journey.objects.filter(trip=trip).first()
         journey_inputs = _journey_inputs(trip, old_journey)
     try:
-        criteria = SearchCriteria(trip.destination, trip.start_date, trip.end_date, trip.planned_guests)
+        criteria = (SearchCriteria(trip.search_city, trip.start_date, trip.end_date, trip.planned_guests)
+                    if trip.search_city else None)
         if trip.housing_budget > trip.total_budget:
             raise ValueError("Бюджет жилья превышает общий бюджет группы.")
     except ValueError as error:
@@ -266,8 +295,8 @@ def generate(user, trip_id, *, mode=PipelineRun.Mode.BALANCED, continuation=Fals
     ).values_list("interests", flat=True)))
     journey = old_journey or Journey(trip=trip)
     try:
-        coordinates = _locate(run, trip, journey)
-        result, sights, web = _discover(run, trip, criteria, coordinates.get("destination"), interests,
+        coordinates, search_center = _locate(run, trip, journey)
+        result, sights, web = _discover(run, trip, criteria, search_center, interests,
                                         continuation=continuation)
         route = _route(run, trip, journey, coordinates)
         _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web,

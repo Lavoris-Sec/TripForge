@@ -19,8 +19,8 @@ def journey_markers(trip, journey):
     return [
         {"name": name, "point": coordinates}
         for name, coordinates in (
-            (trip.origin, point(journey.origin_latitude, journey.origin_longitude)),
-            (trip.destination, point(journey.destination_latitude, journey.destination_longitude)),
+            (" · ".join(filter(None, trip.endpoint("origin"))), point(journey.origin_latitude, journey.origin_longitude)),
+            (" · ".join(filter(None, trip.endpoint("destination"))), point(journey.destination_latitude, journey.destination_longitude)),
         ) if coordinates is not None
     ]
 

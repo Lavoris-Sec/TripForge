@@ -90,6 +90,44 @@ class PipelineTests(TestCase):
         self.client.logout()
         self.assertEqual(self.client.get(reverse("trips:pipeline_status", args=[trip.pk])).status_code, 302)
 
+    @patch("trips.pipeline.trip_discovery", side_effect=RoutingUnavailable("Timeout"))
+    @patch("trips.pipeline.geocode", side_effect=RoutingUnavailable("Timeout"))
+    @patch("trips.pipeline.exact_endpoint", return_value=None)
+    @patch("trips.pipeline.directions")
+    def test_combined_venue_keeps_city_search_when_the_exact_point_is_missing(self, directions, endpoint, _, discover):
+        response = self.client.post(reverse("trips:create"), {
+            **self.payload, "origin": "Минск", "destination": "гимназия №1 г.Гродно", "generate": "1",
+        }, follow=True)
+        trip = Trip.objects.get()
+        self.assertEqual((trip.destination, trip.destination_point), ("Гродно", "гимназия №1"))
+        self.assertEqual(discover.call_args.args[0].city, "Гродно")
+        endpoint.assert_called_once()
+        directions.assert_not_called()
+        self.assertIsNone(trip.journey.destination_latitude)
+        self.assertIsNone(trip.pipeline_runs.get().budget["known_total"])
+        self.assertEqual(trip.itinerary_days.count(), 3)
+        self.assertContains(response, "Не удалось подтвердить точку")
+        self.assertContains(response, "Диагностика поиска")
+
+    @override_settings(TRIPFORGE_PHOTON_ENABLED=True, TRIPFORGE_ADDRESS_OVERPASS_INSTANCE="dresel-europe")
+    @patch("providers.endpoints._photon_features", return_value=[])
+    @patch("providers.endpoints._elements")
+    def test_named_osm_match_rejects_another_gymnasium_and_another_city(self, elements, _):
+        from providers.endpoints import exact_endpoint
+
+        elements.return_value = ([
+            {"tags": {"name": "Гімназія №10", "addr:city": "Гродна"}, "center": {"lon": 23.88, "lat": 53.67}},
+            {"tags": {"name": "Гімназія №1", "addr:city": "Брэст"}, "center": {"lon": 23.85, "lat": 53.67}},
+            {"tags": {"name": "Гімназія №1 імя Карскага", "addr:city": "Гродна"},
+             "center": {"lon": 23.8519256, "lat": 53.6574033}},
+        ], timezone.now())
+
+        def locate(*args, **kwargs):
+            raise RoutingUnavailable("Timeout")
+
+        self.assertEqual(exact_endpoint("Гродно", "гимназия №1", locate),
+                         ([23.851926, 53.657403], "OpenStreetMap / Overpass"))
+
     @patch("trips.pipeline.geocode", side_effect=RoutingUnavailable("Timeout"))
     @patch("trips.pipeline.directions", side_effect=RoutingUnavailable("Timeout"))
     def test_trip_changed_during_search_skips_write(self, *_):

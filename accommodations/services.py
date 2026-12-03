@@ -70,7 +70,7 @@ def save_coordinates(user, trip_id, listing_id, coordinates):
 
 def criteria_snapshot(trip):
     return {
-        "city": " ".join(trip.destination.split()).casefold(),
+        "city": trip.search_city.casefold(),
         "check_in": trip.start_date.isoformat(), "check_out": trip.end_date.isoformat(),
         "guests": trip.planned_guests, "budget": str(trip.housing_budget),
         "radius_m": trip.max_distance_m, "housing_types": sorted(trip.housing_types),
@@ -78,8 +78,13 @@ def criteria_snapshot(trip):
 
 
 def online_coordinates(trip):
+    from providers.cities import city_point
+
+    center = city_point(trip.search_city)
+    if center:
+        return list(center)
     journey = Journey.objects.filter(trip=trip).first()
-    return point(journey.destination_latitude, journey.destination_longitude) if journey else None
+    return point(journey.destination_latitude, journey.destination_longitude) if journey and not trip.endpoint("destination")[1] else None
 
 
 def _plan_data(plan):
@@ -139,7 +144,9 @@ def run_search(user, trip_id, *, demo, source_result=None, expected_criteria=Non
     if source_result is not None:
         housing_index.observe(user, source_result.records)
         store_import(user, trip_id, source_result)
-    criteria = SearchCriteria(trip.destination, trip.start_date, trip.end_date, trip.planned_guests)
+    if not trip.search_city:
+        return SearchRun.objects.create(trip=trip, criteria=snapshot, demo=demo)
+    criteria = SearchCriteria(trip.search_city, trip.start_date, trip.end_date, trip.planned_guests)
     queryset = SourceListing.objects.filter(trip=trip, city_key=criteria.city.casefold())
     if demo:
         queryset = queryset.filter(provenance=Provenance.DEMO)

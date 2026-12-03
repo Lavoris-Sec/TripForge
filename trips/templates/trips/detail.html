@@ -1,32 +1,21 @@
-{% extends "base.html" %}
+{% extends "itineraries/map_base.html" %}
 {% block title %}{{ trip.title }} — TripForge{% endblock %}
 {% block content %}
-<article class="panel">
+<header class="panel trip-summary">
     <h1>{{ trip.title }}</h1>
-    <p>{{ trip.origin }} → {{ trip.destination }} · {{ trip.start_date }} — {{ trip.end_date }}</p>
-    <nav class="nav-links trip-links" aria-label="Разделы поездки">
-        <a href="{% url 'accommodations:housing' trip.pk %}">Жильё</a>
-        <a href="{% url 'itineraries:journey' trip.pk %}">Маршрут</a>
-        <a href="{% url 'itineraries:activities' trip.pk %}">Места и скидки</a>
-        <a href="{% url 'itineraries:itinerary' trip.pk %}">План по дням</a>
-        <a href="{% url 'collaboration:budget' trip.pk %}">Бюджет</a>
-        <a href="{% url 'collaboration:polls' trip.pk %}">Голосования</a>
-        <a href="{% url 'trips:preference' trip.pk %}">Мои предпочтения</a>
-    </nav>
-    <dl>
-        <dt>Плановое число гостей</dt><dd>{{ trip.planned_guests }}</dd>
-        <dt>Транспорт</dt><dd>{{ trip.get_transport_display }}</dd>
-        <dt>Бюджет группы</dt><dd>{{ trip.total_budget }} BYN</dd>
-        <dt>Бюджет жилья</dt><dd>{{ trip.housing_budget }} BYN</dd>
-        <dt>Предел расстояния между объектами</dt><dd>{{ trip.max_distance_m }} м</dd>
-        {% if trip.interests %}<dt>Интересы группы</dt><dd>{{ trip.interests }}</dd>{% endif %}
-    </dl>
+    <p class="trip-endpoints">
+        <span><strong>{{ origin_endpoint.0|default:"Город отправления не указан" }}</strong>{% if origin_endpoint.1 %}<small>{{ origin_endpoint.1 }}</small>{% endif %}</span>
+        <span aria-hidden="true">→</span>
+        <span><strong>{{ destination_endpoint.0|default:"Город назначения не указан" }}</strong>{% if destination_endpoint.1 %}<small>{{ destination_endpoint.1 }}</small>{% endif %}</span>
+    </p>
+    <p>{{ trip.start_date }} — {{ trip.end_date }} · {{ trip.planned_guests }} чел. · бюджет группы {{ trip.total_budget }} BYN</p>
+    {% if trip.is_demo %}<p>Демонстрационная поездка</p>{% endif %}
     {% if organizer and not trip.is_demo %}
-        <form method="post" action="{% url 'trips:generate' trip.pk %}" data-pending
-              data-pipeline-status="{% url 'trips:pipeline_status' trip.pk %}">
+        <form class="trip-search" method="post" action="{% url 'trips:generate' trip.pk %}" data-pending
+              data-pipeline-status="{% url 'trips:pipeline_status' trip.pk %}?progress=1">
             {% csrf_token %}
             {{ mode_form.as_div }}
-            {% if pipeline_run.housing_search_id and pipeline_run.status != "running" %}
+            {% if pipeline_run and pipeline_run.status != "failed" %}
                 <input type="hidden" name="continue_search" value="1">
                 <button type="submit">Продолжить поиск</button>
             {% else %}
@@ -37,14 +26,121 @@
     <div id="pipeline-progress" aria-live="polite">
         {% include "trips/pipeline_status.html" %}
     </div>
-    {% if organizer %}
-        <p class="nav-links">
-            <a href="{% url 'trips:edit' trip.pk %}">Редактировать</a>
-            <a href="{% url 'trips:delete' trip.pk %}">Удалить поездку</a>
-        </p>
+    {% if organizer %}<p><a href="{% url 'trips:edit' trip.pk %}">Редактировать поездку</a></p>{% endif %}
+</header>
+<nav class="nav-links trip-links" aria-label="Разделы поездки">
+    <a href="#route">Маршрут</a>
+    <a href="#housing">Жильё</a>
+    <a href="#leisure">Места и скидки</a>
+    <a href="#schedule">План по дням</a>
+    <a href="#budget">Бюджет</a>
+    <a href="#members">Участники и голосования</a>
+</nav>
+<div class="trip-sections">
+<section class="panel" id="route">
+    <h2>Маршрут</h2>
+    <p>{{ trip.get_transport_display }}</p>
+    {% if missing_points %}
+        <p>Не удалось подтвердить точку «{{ missing_points|join:"», «" }}». Маршрут до неё не рассчитан.</p>
+        <p>{% if destination_endpoint.0 %}Жильё и места ищутся по городу {{ destination_endpoint.0 }}.{% endif %}</p>
+    {% elif not route and not route_supported %}
+        <p>Для этого транспорта доступно ручное планирование маршрута.</p>
+    {% elif not route and pipeline_run %}
+        <p>Маршрут пока не рассчитан. Проверьте точки и повторите расчёт.</p>
     {% endif %}
+    {% include "itineraries/map.html" with compact=True %}
+    {% if organizer %}<a href="{% url 'itineraries:journey_edit' trip.pk %}">Уточнить точки на карте</a>{% endif %}
+    <a href="{% url 'itineraries:journey' trip.pk %}">Открыть маршрут</a>
+</section>
+<section class="panel" id="housing">
+    <h2>Жильё</h2>
+    {% if trip.search_city %}<p>Район поиска — {{ trip.search_city }}. Лимит бюджета {{ trip.housing_budget }} BYN.</p>{% endif %}
+    {% if housing_plan %}
+        <h3>Выбранное размещение</h3>
+        <ul class="list-grid">
+            {% for item in housing_plan.items.all %}
+                <li><a href="{{ item.snapshot.source_url }}" rel="noreferrer">{{ item.snapshot.title }}</a>
+                    <p>{{ item.snapshot.address|default:"Адрес уточняется" }} · {{ item.guests }} чел. · {{ item.cost }} BYN</p>
+                </li>
+            {% endfor %}
+        </ul>
+        <p>Всего {{ housing_plan.total }} BYN{% if housing_plan.estimated_price %} · предварительная стоимость{% endif %}.
+            {% if not housing_plan.verified_availability %}Доступность уточняется у источника.{% endif %}</p>
+    {% endif %}
+    {% if alternatives %}
+        <h3>Сравнение размещения</h3>
+        <ul class="list-grid">
+            {% for alternative in alternatives %}
+                <li><strong>{{ alternative.total }} BYN</strong>{% if alternative.estimated_price %} · предварительно{% endif %}
+                    <p>{{ alternative.items|length }} объект(а){% if alternative.items|length > 1 %} · {{ alternative.diameter_m }} м по прямой{% endif %}</p>
+                    <p>{% for item in alternative.items %}{{ item.guests }} чел. — {{ item.title }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>
+                    {% if alternative.quote_expired %}<p>Тариф устарел.</p>{% endif %}
+                </li>
+            {% endfor %}
+        </ul>
+        <a href="{% url 'accommodations:results' trip.pk housing_run.pk %}">Сравнить и выбрать вариант</a>
+    {% elif pipeline_run %}
+        <p>Подходящее жильё пока не найдено. Проверьте бюджет, продолжите поиск или добавьте предложение вручную.</p>
+        {% for diagnostic in housing_run.source_diagnostics %}
+            {% if diagnostic.code == "continuation_limit" %}
+                <p>Дополнительный поиск по этой поездке снова будет доступен в новом месяце.</p>
+            {% elif diagnostic.code == "month_limit" or diagnostic.code == "provider_quota" %}
+                <p>Онлайн-поиск жилья временно ограничен. Сохранённые варианты и ручное добавление доступны.</p>
+            {% endif %}
+        {% endfor %}
+    {% else %}
+        <p>Запустите формирование, чтобы подобрать жильё.</p>
+    {% endif %}
+    {% if housing_run %}<p><a href="{% url 'accommodations:results' trip.pk housing_run.pk %}">Предложения и источники жилья</a></p>{% endif %}
+    <p><a href="{% url 'accommodations:housing' trip.pk %}">Управление жильём</a>{% if organizer %} · <a href="{% url 'accommodations:offer' trip.pk %}">Добавить предложение</a>{% endif %}</p>
+</section>
+<section class="panel" id="leisure">
+    <h2>Места и развлечения</h2>
+    {% if places %}
+        <ul class="list-grid">
+            {% for place in places %}
+                <li><strong>{{ place.name }}</strong>{% if place.category %}<p>{{ place.category }}</p>{% endif %}
+                    {% if place.address %}<p>{{ place.address }}</p>{% endif %}
+                    <p>{% if place.cost != None %}{{ place.cost }} BYN{% else %}Цена уточняется{% endif %}</p>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}<p>Места пока не добавлены.</p>{% endif %}
+    <h3>Скидки</h3>
+    {% if deals %}
+        <ul class="list-grid">{% for deal in deals %}
+            <li><a href="{{ deal.source_url }}" rel="noreferrer">{{ deal.title }}</a><p>До {{ deal.valid_until }}{% if deal.price != None %} · {{ deal.price }} BYN{% endif %}</p></li>
+        {% endfor %}</ul>
+    {% else %}<p>Скидок с подтверждённым сроком на даты поездки пока нет.</p>{% endif %}
+    <a href="{% url 'itineraries:activities' trip.pk %}">Все места и скидки</a>
+</section>
+<section class="panel" id="schedule">
+    <h2>План по дням</h2>
+    {% for day in days %}
+        <details{% if forloop.first %} open{% endif %}>
+            <summary><strong>{{ day.date }}</strong></summary>
+            {% if day.stops.all %}
+                <ol>{% for stop in day.stops.all %}<li>{{ stop.start_time|time:"H:i" }} · {{ stop.place.name }}{% if stop.place.open_from == None or stop.place.open_until == None %} · уточните часы работы{% endif %}</li>{% endfor %}</ol>
+            {% else %}<p>Посещения на этот день пока не добавлены.</p>{% endif %}
+        </details>
+    {% empty %}<p>Черновик плана пока не сформирован.</p>{% endfor %}
+    <p><a href="{% url 'itineraries:itinerary' trip.pk %}">Открыть план по дням</a></p>
+</section>
+<section class="panel" id="budget">
+    <h2>Предварительные расходы</h2>
+    <dl class="trip-budget">
+        <dt>Жильё</dt><dd>{% if budget.housing != None %}{{ budget.housing }} BYN{% else %}Не рассчитано{% endif %}</dd>
+        <dt>Посещения</dt><dd>{% if budget.activities != None %}{{ budget.activities }} BYN{% else %}Не рассчитано{% endif %}</dd>
+        <dt>Транспорт</dt><dd>{% if budget.transport != None %}{{ budget.transport }} BYN{% else %}Не рассчитано{% endif %}</dd>
+        <dt>Питание</dt><dd>{% if budget.food != None %}{{ budget.food }} BYN{% else %}Не рассчитано{% endif %}</dd>
+        <dt><strong>Известная часть расходов</strong></dt><dd>{% if budget.known_total != None %}{{ budget.known_total }} BYN{% else %}Не рассчитано{% endif %}</dd>
+    </dl>
+    <a href="{% url 'collaboration:budget' trip.pk %}">Открыть бюджет и расходы</a>
+</section>
+<section class="panel" id="members">
+    <h2>Участники и голосования</h2>
+    <p><a href="{% url 'collaboration:polls' trip.pk %}">Открыть голосования</a> · <a href="{% url 'trips:preference' trip.pk %}">Мои предпочтения</a></p>
 
-    <h2>Участники</h2>
     {% for member in memberships %}
         <div class="nav-links">
             <p>{{ member.user.get_username }} · {{ member.get_role_display }}</p>
@@ -74,5 +170,13 @@
             </div>
         {% endfor %}
     {% endif %}
-</article>
+    {% if organizer %}<p><a href="{% url 'trips:delete' trip.pk %}">Удалить поездку</a></p>{% endif %}
+</section>
+{% if pipeline_run and pipeline_run.status != "running" %}
+    <details class="panel trip-diagnostics">
+        <summary>Диагностика поиска</summary>
+        {% include "trips/pipeline_diagnostics.html" %}
+    </details>
+{% endif %}
+</div>
 {% endblock %}

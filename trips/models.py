@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.db import models
 from django.db.models import F, Q
+from providers.cities import split_endpoint
 
 
 class BudgetMode(models.TextChoices):
@@ -24,8 +25,10 @@ HOUSING_CHOICES = (
 
 class Trip(models.Model):
     title = models.CharField("Название", max_length=120)
-    origin = models.CharField("Откуда", max_length=100)
-    destination = models.CharField("Куда", max_length=100)
+    origin = models.CharField("Город отправления", max_length=100)
+    destination = models.CharField("Город назначения", max_length=100)
+    origin_point = models.CharField("Точка отправления", max_length=200, blank=True)
+    destination_point = models.CharField("Конечная точка", max_length=200, blank=True)
     start_date = models.DateField("Дата заезда")
     end_date = models.DateField("Дата выезда")
     planned_guests = models.PositiveSmallIntegerField("Плановое число гостей")
@@ -54,6 +57,14 @@ class Trip(models.Model):
     @property
     def total_budget(self):
         return self.budget * self.planned_guests if self.budget_mode == BudgetMode.PER_PERSON else self.budget
+
+    def endpoint(self, role):
+        city, old_point = split_endpoint(getattr(self, role))
+        return city, getattr(self, f"{role}_point") or old_point
+
+    @property
+    def search_city(self):
+        return self.endpoint("destination")[0]
 
     def __str__(self):
         return self.title

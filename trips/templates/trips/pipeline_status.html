@@ -1,66 +1,16 @@
-{% if pipeline_run %}
-    <section>
-        <h2>Формирование путешествия</h2>
-        <p>{{ pipeline_run.get_status_display }} · запуск {{ pipeline_run.started_at|date:"d.m.Y H:i" }}
-            {% if pipeline_run.finished_at %}· результат {{ pipeline_run.finished_at|date:"H:i" }}{% endif %}
-        </p>
-        {% if pipeline_run.housing_search_id %}
-            <p><a href="{% url 'accommodations:results' trip.pk pipeline_run.housing_search_id %}">Предложения и источники жилья</a></p>
-        {% endif %}
-        {% if pipeline_run.search_stats %}
-            <p>Режим {{ pipeline_run.get_search_mode_display|lower }}. Результаты рассчитаны по проверенной выборке.</p>
-            {% with stats=pipeline_run.search_stats %}
-                <p>Поисковых запросов {{ stats.search_requests }}, запросов Extract {{ stats.extract_requests }}.
-                    Кредитов по ответам Tavily {{ stats.reported }}, зарезервировано {{ stats.reserved }}.
-                    {% if stats.unreported_requests %}Без данных о расходе {{ stats.unreported_requests }}.{% endif %}
-                    Повторно использовано ответов {{ stats.reused }}.
-                    {% if stats.reused_offers %}Свежих предложений из предыдущего подбора {{ stats.reused_offers }}.{% endif %}
-                </p>
-                <p>Уникальных объявлений {{ stats.unique_listings }}. С ценой {{ stats.priced }},
-                    с вместимостью {{ stats.capacity_known }}, с координатами {{ stats.located }}.</p>
-                {% if stats.multi_object_combinations != None %}
-                    <p>Вариантов из нескольких объектов {{ stats.multi_object_combinations }}.
-                        Пар с нужным числом мест {{ stats.pairs_with_seats }},
-                        из них в бюджете {{ stats.pairs_within_budget }}.
-                        Уложились в ограничение расстояния {{ stats.pairs_within_distance }}.</p>
-                {% endif %}
-            {% endwith %}
-        {% endif %}
-        {% if pipeline_run.budget %}
-            <p>Известная часть бюджета: {{ pipeline_run.budget.known_total }} из {{ pipeline_run.budget.group }} BYN.
-                Посещения с неизвестной ценой: {{ pipeline_run.budget.unknown_activities }}.
-                {% if pipeline_run.budget.housing_estimated %}Стоимость жилья предварительная.{% endif %}
-            </p>
-        {% endif %}
-        <ol>
-            {% for stage in pipeline_run.stages %}
-                <li><strong>{{ stage.name }}</strong> · {{ stage.source }}{% if stage.status == "warning" %} · Требует проверки{% elif stage.status == "error" %} · Ошибка{% endif %}.
-                    {{ stage.detail }}
-                </li>
-            {% endfor %}
-        </ol>
-        {% if pipeline_run.intelligence %}
-            <details>
-                <summary>Ссылки, найденные Tavily</summary>
-                <ul>
-                    {% for card in pipeline_run.intelligence %}
-                        <li>
-                            <a href="{{ card.url }}" rel="noreferrer">{{ card.title }}</a> · {{ card.source }}
-                            <small> · {% if card.kind == "housing" %}жильё{% elif card.kind == "place" %}место{% elif card.kind == "deal" %}акция{% else %}справочная ссылка{% endif %} · данные получены {{ card.fetched_at }}</small>
-                            {% if card.published %}<small> · опубликовано {{ card.published }}</small>{% endif %}
-                            {% if card.address %}<span> · {{ card.address }}</span>{% endif %}
-                            {% if card.price != None %}<span> · в источнике {{ card.price }} {{ card.currency }}{% if card.unit == "night" %} за ночь{% elif card.unit == "stay" %} за проживание{% endif %}</span>{% endif %}
-                            {% if card.capacity %}<span> · вместимость {{ card.capacity }}</span>{% endif %}
-                            {% if card.fees %}<span> · сборы {{ card.fees }} {{ card.currency }}</span>{% endif %}
-                            {% if card.valid_until %}<span> · срок акции до {{ card.valid_until }}</span>{% endif %}
-                            {% if card.kind == "housing" %}
-                                <small> · цена ориентировочная{% if card.availability == "available" %} · источник указывает доступность на даты поездки{% elif card.availability == "unavailable" %} · источник указывает недоступность{% else %} · доступность требует проверки{% endif %}</small>
-                            {% endif %}
-                            {% if card.evidence %}<blockquote>{{ card.evidence }}</blockquote>{% endif %}
-                        </li>
-                    {% endfor %}
-                </ul>
-            </details>
-        {% endif %}
-    </section>
+{% if pipeline_run and pipeline_run.status == "running" %}
+    <p>Формируем путешествие. Подождите немного.</p>
+    {% if pipeline_run.housing_search_id %}
+        <p>Сохраняем план и предварительный бюджет.</p>
+    {% elif pipeline_run.stages|length >= 5 %}
+        <p>Подбираем жильё, места и маршрут.</p>
+    {% elif pipeline_run.stages %}
+        <p>Уточняем города и точки поездки.</p>
+    {% endif %}
+{% elif pipeline_run %}
+    {% if pipeline_run.status == "failed" %}
+        <p>Черновик не обновился. Проверьте параметры поездки и повторите формирование.</p>
+    {% else %}
+        <p>Черновик путешествия готов.{% if pipeline_run.status == "partial" %} Часть данных требует уточнения.{% endif %}</p>
+    {% endif %}
 {% endif %}

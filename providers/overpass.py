@@ -36,7 +36,7 @@ HOUSING_TYPES = {
 HOUSING_FILTER = '["tourism"~"^(hotel|motel|hostel|guest_house|apartment|chalet)$"]'
 
 
-def _elements(query, *, instance=None):
+def _elements(query, *, instance=None, cooldown=60):
     if instance is None and not settings.TRIPFORGE_OVERPASS_ENABLED:
         raise RoutingUnavailable("Поиск по OpenStreetMap отключён.")
     instance = instance or settings.TRIPFORGE_OVERPASS_INSTANCE
@@ -48,8 +48,8 @@ def _elements(query, *, instance=None):
     cached = cache.get(key)
     if cached is not None:
         return cached
-    if not cache.add(f"overpass:cooldown:{instance}", 1, timeout=60):
-        raise RoutingUnavailable("Повторите поиск OpenStreetMap через минуту.")
+    if not cache.add(f"overpass:cooldown:{instance}", 1, timeout=cooldown):
+        raise RoutingUnavailable("Повторите поиск OpenStreetMap немного позже.")
     try:
         response = fetch_json("GET", endpoint, timeout=10, params={"data": query}, headers={"User-Agent": "TripForge/2.0"})
         elements = response["elements"]

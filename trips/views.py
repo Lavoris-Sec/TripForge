@@ -2,15 +2,22 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
+from django.db.models import Prefetch
 from django.shortcuts import redirect, render
 from django.urls import reverse_lazy
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
 from django.views.generic import FormView, ListView, TemplateView
 from django.views.generic.edit import DeleteView, UpdateView
 
+from accommodations.models import AccommodationPlan, SearchRun
+from accommodations.services import criteria_snapshot, dated_snapshot
+from collaboration.models import Category
 from collaboration.services import notify_trip
+from itineraries import services as routing
+from itineraries.models import ItineraryStop, Journey
 from providers.gemini import GeminiUnavailable
 
 from . import intelligence, pipeline, services
@@ -79,6 +86,11 @@ class TripUpdateView(LoginRequiredMixin, OrganizerTripMixin, UpdateView):
 
     def form_valid(self, form):
         response = super().form_valid(form)
+        changed_roles = [role for role in ("origin", "destination")
+                         if role in form.changed_data or f"{role}_point" in form.changed_data]
+        if changed_roles:
+            updates = {f"{role}_{axis}": None for role in changed_roles for axis in ("latitude", "longitude")}
+            Journey.objects.filter(trip=self.object).update(route={}, **updates)
         if form.has_changed():
             notify_trip(self.object, "Параметры поездки изменены.", actor=self.request.user)
         return response
@@ -101,13 +113,53 @@ def trip_detail(request, pk):
     trip = membership.trip
     organizer = membership.role == TripRole.ORGANIZER
     latest = trip.pipeline_runs.first()
-    return render(request, "trips/detail.html", {
+    snapshot = criteria_snapshot(trip)
+    journey = Journey.objects.filter(trip=trip).first()
+    markers = routing.journey_markers(trip, journey)
+    profile = routing.JOURNEY_PROFILES.get(trip.transport)
+    route = routing.current_route(journey.route, routing.route_signature(profile, markers)) if journey else {}
+    housing_run = SearchRun.objects.filter(trip=trip, demo=trip.is_demo).order_by("-created_at").first()
+    if housing_run and housing_run.criteria != snapshot:
+        housing_run = None
+    plan = AccommodationPlan.objects.filter(trip=trip).select_related("run").prefetch_related("items").first()
+    if plan and plan.run.criteria != snapshot:
+        plan = None
+    missing_points = [label for role in ("origin", "destination")
+                      if (label := trip.endpoint(role)[1]) and (journey is None
+                          or getattr(journey, f"{role}_latitude") is None
+                          or getattr(journey, f"{role}_longitude") is None)]
+    days = list(trip.itinerary_days.prefetch_related(Prefetch(
+        "stops", queryset=ItineraryStop.objects.select_related("place").order_by("start_time"),
+    )))
+    costs = [stop.place.cost for day in days for stop in day.stops.all() if stop.place.cost is not None]
+    alternatives = []
+    now = timezone.now()
+    if housing_run:
+        ranked = sorted(housing_run.plans, key=lambda item: not item["labels"])
+        alternatives = [dated_snapshot(item, now) for item in ranked[:3]]
+    manual = dict(trip.budget_lines.values_list("category", "amount"))
+    budget = {
+        "housing": plan.total if plan else None, "activities": sum(costs) if costs else None,
+        "transport": manual.get(Category.TRANSPORT), "food": manual.get(Category.FOOD),
+    }
+    known = [value for value in budget.values() if value is not None]
+    budget["known_total"] = sum(known) if known else None
+    response = render(request, "trips/detail.html", {
         "trip": trip, "organizer": organizer,
         "pipeline_run": latest,
+        "map_data": {"markers": markers, "line": route.get("points", [])}, "route": route,
+        "route_supported": profile is not None, "missing_points": missing_points,
+        "origin_endpoint": trip.endpoint("origin"), "destination_endpoint": trip.endpoint("destination"),
+        "housing_run": housing_run, "housing_plan": plan, "alternatives": alternatives,
+        "places": list(trip.places.all()[:6]),
+        "deals": list(trip.deals.filter(valid_until__gte=max(timezone.localdate(), trip.end_date))[:6]),
+        "days": days, "budget": budget,
         "mode_form": HousingModeForm(initial={"search_mode": latest.search_mode if latest else PipelineRun.Mode.BALANCED}),
         "invitations": services.shareable_invitations(trip) if organizer else (),
         "memberships": trip.memberships.filter(status=MemberStatus.ACTIVE).select_related("user").order_by("role", "id"),
     })
+    response["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
 
 
 @never_cache
@@ -115,7 +167,8 @@ def trip_detail(request, pk):
 @require_safe
 def pipeline_status(request, pk):
     trip = services.trip_membership(request.user, pk).trip
-    return render(request, "trips/pipeline_status.html", {"trip": trip, "pipeline_run": trip.pipeline_runs.first()})
+    template = "trips/pipeline_status.html" if request.GET.get("progress") == "1" else "trips/pipeline_diagnostics.html"
+    return render(request, template, {"trip": trip, "pipeline_run": trip.pipeline_runs.first()})
 
 
 @login_required

@@ -24,7 +24,7 @@ class TripSerializer(serializers.ModelSerializer):
     class Meta:
         model = Trip
         fields = (
-            "id", "title", "origin", "destination", "start_date", "end_date", "planned_guests",
+            "id", "title", "origin", "origin_point", "destination", "destination_point", "start_date", "end_date", "planned_guests",
             "total_budget", "housing_budget", "transport", "max_distance_m", "is_demo",
         )
 

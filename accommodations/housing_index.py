@@ -31,7 +31,7 @@ def _digest(value):
 
 
 def quote_scope(trip):
-    return _digest([" ".join(trip.destination.casefold().split()), str(trip.start_date),
+    return _digest([trip.search_city.casefold(), str(trip.start_date),
                     str(trip.end_date), trip.planned_guests])
 
 

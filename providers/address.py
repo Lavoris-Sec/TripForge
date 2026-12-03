@@ -4,7 +4,7 @@ import hashlib
 import re
 from dataclasses import replace
 from decimal import Decimal
-from time import sleep
+from time import monotonic, sleep
 
 from django.conf import settings
 from django.core.cache import cache
@@ -152,7 +152,7 @@ def _catalog_aliases(city, streets):
         f'way["highway"]["{key}"~"{phrase}",i]{bbox};' for key in ("name", "name:ru", "name:be", "short_name")
     ) + ");out tags 240;"
     try:
-        rows, _ = _elements(query, instance=instance)
+        rows, _ = _elements(query, instance=instance, cooldown=3)
     except RoutingUnavailable:
         return
     if len(rows) >= 240:
@@ -202,7 +202,13 @@ def photon_address(address, city):
         return None
     region = next((part.strip() for part in address.split(",") if REGION.search(part)), "")
     digest = hashlib.sha256(repr((city_point(city) or sorted(_words(city)), sorted(street), region)).encode()).hexdigest()
-    key = f"photon:address:v4:{digest}:{house}"
+    alias_key = _alias_key(city, street)
+    aliases = cache.get(alias_key) or {}
+    def cache_key(names):
+        version = hashlib.sha256(repr(sorted(names.values())).encode()).hexdigest()[:10]
+        return f"photon:address:v5:{digest}:{house}:{version}"
+
+    key = cache_key(aliases)
     saved = cache.get(key)
     if saved is not None:
         return saved or None
@@ -214,8 +220,6 @@ def photon_address(address, city):
         bounds = (max(23.15, lon - .13), max(51.25, lat - .08), min(32.80, lon + .13), min(56.20, lat + .08))
         params.update(lon=lon, lat=lat)
     params["bbox"] = ",".join(f"{value:.5f}" for value in bounds)
-    alias_key = _alias_key(city, street)
-    aliases = cache.get(alias_key) or {}
     local_street = next(iter(aliases.values()), None)
     subject = f"{local_street} {house}" if local_street else _address_label(address, city)
     features = _photon_features({**params, "q": f"{subject}, {city}"})
@@ -237,7 +241,7 @@ def photon_address(address, city):
     if matches:
         _, coordinates = min(matches, key=lambda match: match[0])
         if all(haversine_m(coordinates, other) <= 100 for _, other in matches):
-            cache.set(key, coordinates, 86400)
+            cache.set(cache_key(aliases), coordinates, 86400)
             return coordinates
     cache.set(key, False, 120)
     return None
@@ -281,17 +285,26 @@ class AddressResolver:
         self.photon_calls = 0
         self.max_addresses = max_addresses
         self.max_photon = max_photon
-        self.catalog_checked = False
+        self.catalog_rounds = 0
+        self.catalog_next = 0
+        self.catalog_streets = set()
+        self.address_calls = 0
+        self.attempted_aliases = {}
 
     def prepare(self, listings):
-        if self.catalog_checked or not settings.TRIPFORGE_PHOTON_ENABLED:
+        if self.catalog_rounds >= 3 or monotonic() < self.catalog_next or not settings.TRIPFORGE_PHOTON_ENABLED:
             return
-        candidates = [item for item in listings if item.address and item.latitude is None][:8]
+        candidates = [item for item in listings if item.address and item.latitude is None]
         if candidates:
-            self.catalog_checked = True
             city = candidates[0].city
-            streets = (frozenset(_address_parts(item.address, city)[1]) for item in candidates if item.city == city)
-            _catalog_aliases(city, streets)
+            streets = list(dict.fromkeys(frozenset(_address_parts(item.address, city)[1])
+                                         for item in candidates if item.city == city))
+            fresh = [street for street in streets if street and (city, street) not in self.catalog_streets][:8]
+            if fresh:
+                self.catalog_rounds += 1
+                self.catalog_next = monotonic() + 3
+                _catalog_aliases(city, fresh)
+                self.catalog_streets.update((city, street) for street in fresh if cache.get(_alias_key(city, street)) is not None)
 
     def resolve(self, listing, *, reserve=0):
         if listing.latitude is not None and listing.longitude is not None:
@@ -302,9 +315,14 @@ class AddressResolver:
         if not house or not street:
             return listing, None
         key = (listing.city, house, tuple(sorted(street)))
-        if key not in self.attempted and len(self.attempted) < self.max_addresses - reserve:
+        aliases = frozenset((cache.get(_alias_key(listing.city, street)) or {}).values())
+        refreshed = bool(aliases and not self.attempted.get(key)
+                         and self.attempted_aliases.get(key) != aliases)
+        if (key not in self.attempted or refreshed) and self.address_calls < self.max_addresses - reserve:
             if reserve and settings.TRIPFORGE_PHOTON_ENABLED and self.photon_calls >= self.max_photon - reserve:
                 return listing, None
+            self.address_calls += 1
+            self.attempted_aliases[key] = aliases
             self.attempted[key] = self._find(listing.address, listing.city)
         match = self.attempted.get(key)
         if match is None:

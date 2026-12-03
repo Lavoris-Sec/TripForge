@@ -1,0 +1,23 @@
+{% extends "itineraries/map_base.html" %}
+{% block title %}{{ title }} — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>{{ title }}</h1>
+    <p><a href="{% url 'trips:detail' trip.pk %}">{{ trip.title }}</a></p>
+    {% if map_data.markers or map_data.center %}
+        <p>Выберите, какую точку уточняете, и нажмите на нужное место на карте.</p>
+        <label for="map-point-role">Точка для изменения</label>
+        <select id="map-point-role">
+            <option value="destination">Назначение</option>
+            <option value="origin">Отправление</option>
+        </select>
+        {% include "itineraries/map.html" with compact=True %}
+        <p id="map-point-status" aria-live="polite"></p>
+    {% endif %}
+    <form class="form-panel" method="post">
+        {% csrf_token %}
+        {{ form.as_div }}
+        <p><button type="submit">Сохранить</button></p>
+    </form>
+</section>
+{% endblock %}

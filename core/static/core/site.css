@@ -82,6 +82,16 @@ button[aria-disabled="true"] { opacity: .7; cursor: progress; }
 .helptext { display: block; font-size: .9rem; }
 .errorlist { color: #982015; }
 .trip-map { height: min(60vh, 30rem); border-radius: .6rem; }
+.trip-endpoints { display: flex; flex-wrap: wrap; align-items: baseline; gap: .55rem 1rem; font-size: 1.15rem; }
+.trip-endpoints small { display: block; }
+.trip-search { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.trip-sections { display: grid; gap: 1rem; }
+.trip-sections > .panel { min-width: 0; scroll-margin-top: 1rem; }
+.trip-budget { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .5rem; }
+.trip-budget dd { margin: 0; text-align: end; }
+.trip-diagnostics summary, #schedule summary { cursor: pointer; }
+.trip-diagnostics blockquote { margin-inline: 1rem 0; overflow-wrap: anywhere; }
+.trip-summary [aria-live]:empty { display: none; }
 .copy-command { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
 .copy-command input { flex: 1 1 19rem; min-width: 0; font-family: monospace; }
 .copy-command [hidden] { display: none; }

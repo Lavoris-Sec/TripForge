@@ -50,7 +50,7 @@ class Discoveries:
 
 
 def _queries(trip):
-    destination = " ".join(re.findall(r"[^\W\d]+(?:-[^\W\d]+)*", trip.destination))[:100]
+    destination = " ".join(re.findall(r"[^\W\d]+(?:-[^\W\d]+)*", trip.search_city))[:100]
     interests = " ".join(word for word in re.findall(r"[\w-]+", trip.interests)
                          if not any(character.isdigit() for character in word))[:110]
     dates = f"{trip.start_date:%d.%m.%Y} — {trip.end_date:%d.%m.%Y}"
@@ -90,7 +90,20 @@ def _inspect(trip, criteria, hits, proposed, locator, rate, *, final=False):
     group = 5 <= criteria.guests <= 10
     streets = {item.source_url: frozenset(_address_parts(item.address or "", item.city)[1]) for item, _ in eligible}
     counts = Counter(streets.values())
-    eligible.sort(key=lambda pair: (-counts[streets[pair[0].source_url]] if streets[pair[0].source_url] else 0,
+    pair_priority = Counter()
+    if group:
+        priced = [item for item, _ in eligible if (item.address or item.latitude is not None)
+                  and item.availability != Availability.UNAVAILABLE
+                  and (not trip.housing_types or item.type in trip.housing_types)]
+        for first, second in combinations(priced, 2):
+            if first.capacity + second.capacity < criteria.guests:
+                continue
+            _, costs = allocate((first, second), criteria.guests, (criteria.check_out - criteria.check_in).days)
+            if sum(costs) <= trip.housing_budget:
+                for item, neighbor in ((first, second), (second, first)):
+                    pair_priority[item.source_url] += 2 if neighbor.latitude is not None else 1
+    eligible.sort(key=lambda pair: (-pair_priority[pair[0].source_url],
+                                    -counts[streets[pair[0].source_url]] if streets[pair[0].source_url] else 0,
                                     _stay_cost(pair[0], criteria)))
     if group:
         locator.prepare([item for item, _ in eligible if item.availability != Availability.UNAVAILABLE
@@ -100,7 +113,7 @@ def _inspect(trip, criteria, hits, proposed, locator, rate, *, final=False):
     listings = []
     for listing, card in eligible:
         street = streets[listing.source_url]
-        promising = not group or final or street and counts[street] > 1
+        promising = not group or final or pair_priority[listing.source_url] or street and counts[street] > 1
         if (promising and listing.availability != Availability.UNAVAILABLE
                 and _stay_cost(listing, criteria) <= trip.housing_budget):
             listing, source = locator.resolve(listing, reserve=2 if group and not final else 0)
@@ -246,7 +259,8 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
     hits, diagnostics = {}, []
     credit_limit = 10 if mode == PipelineRun.Mode.EXTENDED or continuation else 8
     group = 5 <= criteria.guests <= 10
-    usage = tavily.Usage(max_credits=credit_limit - (1 if group and mode != PipelineRun.Mode.FAST else 0))
+    usage = tavily.Usage(max_credits=credit_limit - (1 if group and mode != PipelineRun.Mode.FAST else 0),
+                         continuation=continuation)
     extracted_ids = set()
     searched_streets = set()
     discovered_links = {}
@@ -284,7 +298,7 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
                                   depth=depth, country=country, usage=usage,
                                   max_results=6 if topic == "activities" else 10)
         except tavily.SearchUnavailable as error:
-            diagnostics.append(Diagnostic("Tavily", "unavailable", str(error)))
+            diagnostics.append(Diagnostic("Tavily", error.code, str(error)))
             blocked = error.stop
             return
         for hit in found:
@@ -324,7 +338,7 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
         try:
             found = tavily.extract(trip.pk, tuple(hit for _, hit in targets), usage=usage)
         except tavily.SearchUnavailable as error:
-            diagnostics.append(Diagnostic("Tavily", "unavailable", str(error)))
+            diagnostics.append(Diagnostic("Tavily", error.code, str(error)))
             blocked = error.stop
             return
         extracted_ids.update(key for key, _ in targets)
