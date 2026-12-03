@@ -1,6 +1,7 @@
 """Persistence for normalized imports and reproducible search snapshots."""
 
 from dataclasses import asdict
+from decimal import Decimal
 from math import ceil
 
 from django.conf import settings
@@ -135,7 +136,7 @@ def run_search(user, trip_id, *, demo, source_result=None, expected_criteria=Non
 
 
 @transaction.atomic
-def save_plan(user, trip_id, run_id, index):
+def save_plan(user, trip_id, run_id, index, *, notify=True):
     trip = lock_trip_for(user, trip_id, organizer=True).trip
     run = get_object_or_404(SearchRun, pk=run_id, trip=trip)
     if index < 0 or index >= len(run.plans) or run.criteria != criteria_snapshot(trip):
@@ -144,7 +145,7 @@ def save_plan(user, trip_id, run_id, index):
     plan, _ = AccommodationPlan.objects.update_or_create(
         trip=trip,
         defaults={
-            "run": run, "selected_index": index, "total": snapshot["total"], "demo": run.demo,
+            "run": run, "selected_index": index, "total": Decimal(snapshot["total"]), "demo": run.demo,
             "diameter_m": snapshot["diameter_m"], "estimated_price": snapshot["estimated_price"],
             "verified_availability": snapshot["verified_availability"],
             "walking_max_m": None,
@@ -155,7 +156,8 @@ def save_plan(user, trip_id, run_id, index):
         PlanItem(plan=plan, guests=item["guests"], cost=item["cost"], snapshot=item)
         for item in snapshot["items"]
     )
-    notify_trip(trip, "План жилья обновлён.", actor=user)
+    if notify:
+        notify_trip(trip, "План жилья обновлён.", actor=user)
     return plan
 
 

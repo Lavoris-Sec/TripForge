@@ -1,0 +1,108 @@
+from datetime import time, timedelta
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from collaboration.models import Notification
+from itineraries.models import Place
+from providers.heigit import RoutingUnavailable
+
+from .models import PipelineRun, Trip, TripMember
+
+
+@override_settings(SECURE_SSL_REDIRECT=False, TRIPFORGE_OVERPASS_ENABLED=True)
+class PipelineTests(TestCase):
+    def setUp(self):
+        self.owner = get_user_model().objects.create_user(username="owner")
+        self.member = get_user_model().objects.create_user(username="member")
+        self.client.force_login(self.owner)
+        today = timezone.localdate()
+        self.payload = {
+            "title": "Минск на выходные", "origin": "Гродно", "destination": "Минск",
+            "start_date": today.isoformat(), "end_date": (today + timedelta(days=2)).isoformat(),
+            "planned_guests": 2, "budget_mode": "total", "budget": "400", "housing_budget": "250",
+            "transport": "car", "max_distance_m": 800, "interests": "музеи",
+        }
+
+    @patch("trips.pipeline.directions")
+    @patch("trips.pipeline.geocode")
+    @patch("providers.overpass._elements")
+    def test_create_and_generate_with_open_data(self, elements, geocode, directions):
+        geocode.side_effect = [
+            {"longitude": 23.815269, "latitude": 53.698688},
+            {"longitude": 27.566670, "latitude": 53.900000},
+        ]
+        lodging = {
+            "type": "node", "id": 101, "lon": 27.56667, "lat": 53.90000,
+            "tags": {"name": "Квартира", "tourism": "apartment", "capacity:persons": "2",
+                     "charge": "100 BYN/night"},
+        }
+        museum = {
+            "type": "node", "id": 102, "lon": 27.56661, "lat": 53.90001,
+            "tags": {"name": "Музей", "tourism": "museum", "opening_hours": "13:00-17:00"},
+        }
+        elements.return_value = ([lodging, lodging, museum], timezone.now())
+        directions.return_value = {"meters": 280000, "seconds": 11500, "profile": "driving-car",
+                                   "points": [[23.815269, 53.698688], [27.566670, 53.9]]}
+
+        response = self.client.post(reverse("trips:create"), {**self.payload, "generate": "1"}, follow=True)
+        self.assertContains(response, "Предложения и источники жилья")
+        trip = Trip.objects.get()
+        run = trip.pipeline_runs.get()
+        self.assertEqual(run.status, PipelineRun.Status.PARTIAL)
+        self.assertEqual(Decimal(run.housing_search.plans[0]["total"]), Decimal("200"))
+        self.assertEqual(len(run.housing_search.plans), 1)
+        self.assertEqual(trip.housing_plan.total, Decimal("200"))
+        self.assertEqual(trip.journey.route["meters"], 280000)
+        self.assertEqual(trip.itinerary_days.count(), 3)
+        stop = trip.itinerary_days.first().stops.get()
+        self.assertEqual((stop.place.name, stop.start_time), ("Музей", time(13)))
+        self.assertEqual(run.budget["known_total"], "200.00")
+        self.assertEqual(run.budget["unknown_activities"], 1)
+        self.assertEqual(elements.call_count, 1)
+
+    @patch("trips.pipeline.trip_discovery", side_effect=RoutingUnavailable("Timeout"))
+    @patch("trips.pipeline.geocode", side_effect=RoutingUnavailable("Timeout"))
+    @patch("trips.pipeline.directions", side_effect=RoutingUnavailable("Timeout"))
+    def test_partial_run_keeps_existing_content_and_notifies_member(self, *_):
+        self.client.post(reverse("trips:create"), self.payload)
+        trip = Trip.objects.get()
+        member = TripMember.objects.create(trip=trip, user=self.member)
+        Place.objects.create(trip=trip, name="Моё место", cost=Decimal("10.00"))
+        url = reverse("trips:generate", args=[trip.pk])
+        self.assertEqual(self.client.post(url).status_code, 302)
+        run = trip.pipeline_runs.get()
+        self.assertEqual(run.status, PipelineRun.Status.PARTIAL)
+        self.assertTrue(run.housing_search.source_references)
+        self.assertFalse(run.housing_search.plans)
+        self.assertEqual(run.budget["housing"], None)
+        self.assertFalse(trip.journey.route)
+        self.assertTrue(trip.places.filter(name="Моё место").exists())
+        self.assertTrue(trip.places.filter(source="geonames").exists())
+        self.assertEqual(Notification.objects.filter(member=member).count(), 1)
+        self.client.force_login(self.member)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        self.assertContains(self.client.get(reverse("trips:pipeline_status", args=[trip.pk])), "Timeout")
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse("trips:pipeline_status", args=[trip.pk])).status_code, 302)
+
+    @patch("trips.pipeline.geocode", side_effect=RoutingUnavailable("Timeout"))
+    @patch("trips.pipeline.directions", side_effect=RoutingUnavailable("Timeout"))
+    def test_trip_changed_during_search_skips_write(self, *_):
+        self.client.post(reverse("trips:create"), self.payload)
+        trip = Trip.objects.get()
+
+        def change_during_search(*_):
+            Trip.objects.filter(pk=trip.pk).update(title="Новые параметры")
+            raise RoutingUnavailable("Timeout")
+
+        with patch("trips.pipeline.trip_discovery", side_effect=change_during_search):
+            self.client.post(reverse("trips:generate", args=[trip.pk]))
+        run = trip.pipeline_runs.get()
+        self.assertEqual(run.status, PipelineRun.Status.FAILED)
+        self.assertIsNone(run.housing_search_id)
+        self.assertFalse(trip.itinerary_days.exists())

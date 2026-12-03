@@ -21,6 +21,16 @@
         <dt>Предел расстояния между объектами</dt><dd>{{ trip.max_distance_m }} м</dd>
         {% if trip.interests %}<dt>Интересы группы</dt><dd>{{ trip.interests }}</dd>{% endif %}
     </dl>
+    {% if organizer and not trip.is_demo %}
+        <form method="post" action="{% url 'trips:generate' trip.pk %}" data-pending
+              data-pipeline-status="{% url 'trips:pipeline_status' trip.pk %}">
+            {% csrf_token %}
+            <button type="submit">Сформировать путешествие</button>
+        </form>
+    {% endif %}
+    <div id="pipeline-progress" aria-live="polite">
+        {% include "trips/pipeline_status.html" %}
+    </div>
     {% if organizer %}
         <p class="nav-links">
             <a href="{% url 'trips:edit' trip.pk %}">Редактировать</a>

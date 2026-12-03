@@ -27,6 +27,48 @@ document.addEventListener("submit", (event) => {
 
 window.addEventListener("pageshow", resetPendingForms);
 
+const generationForm = document.querySelector("form[data-pipeline-status]");
+if (generationForm) {
+    const progress = document.getElementById("pipeline-progress");
+    let active = false;
+    generationForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (active) return;
+        active = true;
+        let finished = false;
+        let timer;
+        const poll = async () => {
+            try {
+                const response = await fetch(generationForm.dataset.pipelineStatus, {cache: "no-store"});
+                if (response.ok && !response.redirected) {
+                    const markup = await response.text();
+                    if (!finished && progress.innerHTML !== markup) progress.innerHTML = markup;
+                }
+            } catch {
+                // A failed progress request must not interrupt the generation POST.
+            } finally {
+                if (!finished) timer = window.setTimeout(poll, 1200);
+            }
+        };
+        timer = window.setTimeout(poll, 400);
+        try {
+            const response = await fetch(generationForm.action, {
+                method: "POST",
+                body: new FormData(generationForm),
+            });
+            if (!response.ok || !response.redirected) throw new Error("Generation request failed");
+            window.location.assign(response.url);
+        } catch {
+            progress.insertAdjacentText("afterbegin", "Запрос прервался. Обновите страницу для проверки результата. ");
+            resetPendingForms();
+            active = false;
+        } finally {
+            finished = true;
+            window.clearTimeout(timer);
+        }
+    });
+}
+
 const copyCommand = document.querySelector("[data-copy-command]");
 if (copyCommand) {
     const command = document.getElementById("telegram-link-command");
@@ -44,7 +86,7 @@ if (copyCommand) {
     });
 }
 
-const calendarFields = 'input[type="date"], input[type="datetime-local"]';
+const calendarFields = 'input[type="date"], input[type="datetime-local"], input[type="time"]';
 
 function validateCalendar(field) {
     field.setCustomValidity("");
@@ -54,7 +96,9 @@ function validateCalendar(field) {
     } else if (field.validity.rangeUnderflow) {
         field.setCustomValidity("Дата раньше допустимой границы.");
     } else if (field.value && predecessor?.value && predecessor.validity.valid && field.valueAsNumber <= predecessor.valueAsNumber) {
-        field.setCustomValidity("Дата и время окончания должны быть позже начала.");
+        field.setCustomValidity(field.type === "time"
+            ? "Время окончания должно быть позже начала."
+            : "Дата и время окончания должны быть позже начала.");
     }
 }
 

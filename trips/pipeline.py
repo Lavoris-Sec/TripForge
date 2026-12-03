@@ -1,0 +1,269 @@
+"""Generate a draft using provider data and the existing trip services."""
+
+from dataclasses import replace
+from datetime import time, timedelta
+from decimal import Decimal
+
+from django.db import transaction
+from django.forms.models import model_to_dict
+from django.utils import timezone
+
+from accommodations import services as housing
+from accommodations.models import AccommodationPlan
+from collaboration.services import notify_trip
+from itineraries import services as routing
+from itineraries.models import ItineraryDay, ItineraryStop, Journey, Place
+from itineraries.scheduling import propose_stops
+from providers.cities import city_point
+from providers.contracts import Diagnostic, SearchCriteria, SearchResult
+from providers.geonames import housing_references, place_references
+from providers.heigit import RoutingUnavailable, directions, geocode
+from providers.overpass import trip_discovery
+
+from .models import MemberStatus, PipelineRun, Preference
+from .services import lock_trip_for
+
+MAX_DAYS = 14
+MAX_ADDRESS_LOOKUPS = 6
+RUN_TTL = timedelta(minutes=5)
+
+
+def _step(run, name, status, detail, source="TripForge"):
+    run.stages.append({
+        "name": name, "status": status, "detail": detail, "source": source,
+        "at": timezone.now().isoformat(),
+    })
+    PipelineRun.objects.filter(pk=run.pk, status=PipelineRun.Status.RUNNING).update(stages=run.stages)
+
+
+def _finish(run, status):
+    run.status = status
+    run.finished_at = timezone.now()
+    PipelineRun.objects.filter(pk=run.pk, status=PipelineRun.Status.RUNNING).update(
+        status=status, finished_at=run.finished_at, stages=run.stages,
+        housing_search=run.housing_search, budget=run.budget,
+    )
+
+
+def _journey_inputs(trip, journey):
+    return routing.journey_markers(trip, journey), journey.route if journey else {}
+
+
+def _trip_inputs(trip):
+    return model_to_dict(trip, exclude=["members"])
+
+
+def _locate(run, trip, journey):
+    coordinates = {}
+    for role, name in (("origin", trip.origin), ("destination", trip.destination)):
+        existing = routing.point(getattr(journey, f"{role}_latitude"), getattr(journey, f"{role}_longitude"))
+        if existing is not None:
+            coordinates[role] = existing
+            _step(run, f"Координаты. {name}", "ok", "Использованы точки поездки.")
+            continue
+        try:
+            match = geocode(name, city_only=True)
+            coordinates[role] = [match["longitude"], match["latitude"]]
+            _step(run, f"Координаты. {name}", "ok", "Город найден.", "HeiGIT")
+        except RoutingUnavailable as error:
+            fallback = city_point(name)
+            if fallback is not None:
+                coordinates[role] = list(fallback)
+            detail = f"{error} " + ("Взята точка из справочника." if fallback else "Укажите точку на карте.")
+            _step(run, f"Координаты. {name}", "warning", detail, "HeiGIT / GeoNames")
+    return coordinates
+
+
+def _geocode_housing(run, result):
+    records, looked_up, resolved = [], 0, 0
+    for record in result.records:
+        if (record.latitude is None or record.longitude is None) and record.address and looked_up < MAX_ADDRESS_LOOKUPS:
+            looked_up += 1
+            try:
+                match = geocode(f"{record.address}, {record.city}", address_only=True)
+            except RoutingUnavailable:
+                pass
+            else:
+                record = replace(
+                    record, latitude=Decimal(str(match["latitude"])), longitude=Decimal(str(match["longitude"])),
+                )
+                resolved += 1
+        records.append(record)
+    missing = sum(item.latitude is None or item.longitude is None for item in records)
+    _step(run, "Координаты жилья", "warning" if missing else "ok",
+          f"Уточнено по адресу: {resolved} из {looked_up}. Без координат: {missing}.", "Источник / HeiGIT")
+    return replace(result, records=tuple(records))
+
+
+def _discover(run, criteria, coordinates, interests):
+    try:
+        result, sights = trip_discovery(criteria, coordinates, interests)
+    except RoutingUnavailable as error:
+        result = SearchResult(diagnostics=(Diagnostic("osm", "unavailable", str(error)),), complete=False)
+        sights = []
+    for diagnostic in result.diagnostics:
+        _step(run, "Поиск жилья", "ok" if diagnostic.code == "ok" else "warning",
+              diagnostic.message, diagnostic.source)
+    if not result.records and not result.references:
+        references = housing_references(criteria.city, coordinates)
+        result = replace(
+            result, references=references,
+            diagnostics=(*result.diagnostics, Diagnostic("geonames", "snapshot", f"Объектов: {len(references)}.")),
+        )
+        _step(run, "Резервный поиск жилья", "warning",
+              f"Справочных объектов без тарифов на даты поездки: {len(references)}.", "GeoNames")
+    if not sights:
+        sights = place_references(criteria.city, coordinates, interests=interests)
+        detail = f"Мест в локальной выгрузке: {len(sights)}."
+        if not sights and interests.strip():
+            sights = place_references(criteria.city, coordinates)
+            detail = f"Совпадений с интересами нет. Других мест поблизости: {len(sights)}."
+        _step(run, "Поиск мест", "warning", detail, "GeoNames")
+    else:
+        _step(run, "Поиск мест", "ok", f"Мест: {len(sights)}.", "OpenStreetMap")
+    _step(run, "Скидки", "warning", "Автоматический источник скидок пока недоступен.")
+    return _geocode_housing(run, result), sights
+
+
+def _route(run, trip, journey, coordinates):
+    profile = routing.JOURNEY_PROFILES.get(trip.transport)
+    if profile is None or len(coordinates) < 2:
+        _step(run, "Маршрут", "warning", "Для расчёта нужны две точки и автомобиль или велосипед.", "HeiGIT")
+        return
+    markers = [{"point": coordinates[key]} for key in ("origin", "destination")]
+    signature = routing.route_signature(profile, markers)
+    if routing.current_route(journey.route, signature):
+        _step(run, "Маршрут", "ok", "Использован сохранённый маршрут.", "HeiGIT")
+        return
+    try:
+        route = directions(profile, signature["points"])
+    except RoutingUnavailable as error:
+        _step(run, "Маршрут", "warning", str(error), "HeiGIT")
+        return
+    _step(run, "Маршрут", "ok", f"Длина маршрута: {route['meters']} м.", "HeiGIT")
+    return {**route, "input": signature}
+
+
+def _schedule(trip, sights, interests, housing_total):
+    for sight in sights:
+        values = dict(sight)
+        identifier = values.pop("external_id")
+        source = values.pop("source", "osm")
+        Place.objects.get_or_create(trip=trip, source=source, external_id=identifier, defaults=values)
+    places = list(trip.places.all())
+    span = (trip.end_date - trip.start_date).days + 1
+    days = []
+    for offset in range(min(span, MAX_DAYS)):
+        date = trip.start_date + timedelta(days=offset)
+        day, _ = ItineraryDay.objects.get_or_create(
+            trip=trip, date=date, defaults={"start_time": time(10), "end_time": time(18)},
+        )
+        days.append(day)
+    stops = list(ItineraryStop.objects.filter(day__in=days).select_related("place"))
+    used = {stop.place_id for stop in stops}
+    known_cost = sum((stop.place.cost or Decimal(0) for stop in stops), Decimal(0))
+    for day in days:
+        existing = [stop for stop in stops if stop.day_id == day.pk]
+        # A manual daily limit remains an upper bound. An empty price is recorded separately.
+        remaining = max(Decimal(0), trip.total_budget - housing_total - known_cost)
+        daily_known = sum((stop.place.cost or Decimal(0) for stop in existing), Decimal(0))
+        day.budget = min(day.budget, remaining + daily_known) if day.budget is not None else remaining + daily_known
+        options = [place for place in places if place.pk not in used]
+        for place, start, minutes in propose_stops(day, options, existing, interests, allow_unknown_cost=True):
+            stops.append(ItineraryStop.objects.create(day=day, place=place, start_time=start, minutes=minutes))
+            known_cost += place.cost or Decimal(0)
+            used.add(place.pk)
+    return span, days, stops, known_cost
+
+
+@transaction.atomic
+def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests):
+    trip = lock_trip_for(user, run.trip_id, organizer=True).trip
+    journey = Journey.objects.filter(trip=trip).first()
+    run.refresh_from_db()
+    if run.status != PipelineRun.Status.RUNNING:
+        return
+    if _trip_inputs(trip) != trip_snapshot or _journey_inputs(trip, journey) != journey_inputs:
+        _step(run, "Сохранение", "error", "Параметры или маршрут изменились. Запустите формирование снова.")
+        _finish(run, PipelineRun.Status.FAILED)
+        return
+    journey = journey or Journey(trip=trip)
+    for role, (longitude, latitude) in coordinates.items():
+        setattr(journey, f"{role}_longitude", longitude)
+        setattr(journey, f"{role}_latitude", latitude)
+    if route is not None:
+        journey.route = route
+    if coordinates or route is not None:
+        journey.save()
+
+    run.housing_search = housing.run_search(user, trip.pk, demo=False, source_result=result)
+    plan = AccommodationPlan.objects.filter(trip=trip).select_related("run").first()
+    if plan is not None and (plan.demo or plan.run.criteria != housing.criteria_snapshot(trip)):
+        plan = None
+    if plan is None and run.housing_search.plans:
+        preferred = next((index for index, row in enumerate(run.housing_search.plans)
+                          if "balanced" in row["labels"]), 0)
+        plan = housing.save_plan(user, trip.pk, run.housing_search.pk, preferred, notify=False)
+    _step(run, "Комбинации жилья", "ok" if plan else "warning",
+          f"Подходящих комбинаций: {len(run.housing_search.plans)}. "
+          + ("Выбор сохранён." if plan else "Тарифов с нужной вместимостью и бюджетом не найдено."))
+    if run.housing_search.timed_out or run.housing_search.limited:
+        _step(run, "Охват поиска", "warning", "Подбор достиг лимита времени или числа вариантов.")
+    housing_total = plan.total if plan else Decimal(0)
+    span, days, stops, known_cost = _schedule(trip, sights, interests, housing_total)
+    unknown_hours = sum(stop.place.open_from is None or stop.place.open_until is None for stop in stops)
+    _step(run, "План по дням", "ok" if stops and len(days) == span and not unknown_hours else "warning",
+          f"Дней: {len(days)} из {span}. Посещений: {len(stops)}. Требуют проверки часов работы: {unknown_hours}.")
+    run.budget = {
+        "group": str(trip.total_budget), "housing": str(housing_total) if plan else None,
+        "housing_estimated": plan.estimated_price if plan else None, "activities": str(known_cost),
+        "known_total": f"{housing_total + known_cost:.2f}",
+        "unknown_activities": sum(stop.place.cost is None for stop in stops),
+    }
+    _step(run, "Предварительный бюджет", "warning", "Стоимость транспорта и питания требует отдельной проверки.")
+    notify_trip(trip, "Черновик поездки сформирован. Откройте страницу поездки для проверки.", actor=user)
+    _step(run, "Уведомления", "ok", "Уведомления участников созданы. Связанные аккаунты получат их через запущенного бота.")
+    _finish(run, PipelineRun.Status.PARTIAL if any(s["status"] == "warning" for s in run.stages)
+            else PipelineRun.Status.COMPLETE)
+
+
+def generate(user, trip_id):
+    with transaction.atomic():
+        trip = lock_trip_for(user, trip_id, organizer=True).trip
+        if trip.is_demo:
+            raise ValueError("Для автоматического поиска создайте обычную поездку.")
+        previous = trip.pipeline_runs.filter(status=PipelineRun.Status.RUNNING).first()
+        if previous is not None:
+            if previous.started_at > timezone.now() - RUN_TTL:
+                return previous
+            _step(previous, "Сохранение", "error", "Время ожидания предыдущего запуска истекло.")
+            _finish(previous, PipelineRun.Status.FAILED)
+        run = PipelineRun.objects.create(trip=trip)
+        trip_snapshot = _trip_inputs(trip)
+        old_journey = Journey.objects.filter(trip=trip).first()
+        journey_inputs = _journey_inputs(trip, old_journey)
+    try:
+        criteria = SearchCriteria(trip.destination, trip.start_date, trip.end_date, trip.planned_guests)
+        if trip.housing_budget > trip.total_budget:
+            raise ValueError("Бюджет жилья превышает общий бюджет группы.")
+    except ValueError as error:
+        _step(run, "Проверка поездки", "error", str(error))
+        _finish(run, PipelineRun.Status.FAILED)
+        return run
+    _step(run, "Проверка поездки", "ok", "Город, даты, бюджет и численность группы проверены.")
+    interests = " ".join((trip.interests, *Preference.objects.filter(
+        membership__trip=trip, membership__status=MemberStatus.ACTIVE,
+    ).values_list("interests", flat=True)))
+    journey = old_journey or Journey(trip=trip)
+    try:
+        coordinates = _locate(run, trip, journey)
+        result, sights = _discover(run, criteria, coordinates.get("destination"), interests)
+        route = _route(run, trip, journey, coordinates)
+        _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests)
+    except Exception:
+        run.refresh_from_db()
+        if run.status == PipelineRun.Status.RUNNING:
+            _step(run, "Сохранение", "error", "Выполнение прервано. Проверьте состояние поездки и повторите запуск.")
+            _finish(run, PipelineRun.Status.FAILED)
+        raise
+    return run

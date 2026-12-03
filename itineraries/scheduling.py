@@ -13,10 +13,10 @@ def _words(text):
     return set(re.findall(r"[^\W\d_]+", text.casefold()))
 
 
-def propose_stops(day, places, existing, interests):
+def propose_stops(day, places, existing, interests, *, allow_unknown_cost=False):
     used = {stop.place_id for stop in existing}
     expense = sum((stop.place.cost or Decimal(0) for stop in existing), Decimal(0))
-    if day.budget is not None and any(stop.place.cost is None for stop in existing):
+    if day.budget is not None and not allow_unknown_cost and any(stop.place.cost is None for stop in existing):
         return []
     current = max(
         (minute(stop.start_time) + stop.minutes + 15 for stop in existing),
@@ -31,7 +31,9 @@ def propose_stops(day, places, existing, interests):
     for place in options:
         if place.pk in used:
             continue
-        if day.budget is not None and (place.cost is None or expense + place.cost > day.budget):
+        if day.budget is not None and (
+            (place.cost is None and not allow_unknown_cost) or expense + (place.cost or Decimal(0)) > day.budget
+        ):
             continue
         start = max(current, minute(place.open_from) if place.open_from is not None else 0)
         close = min(minute(day.end_time), minute(place.open_until) if place.open_until is not None else 1440)

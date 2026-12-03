@@ -12,7 +12,7 @@ from django.views.generic.edit import DeleteView, UpdateView
 
 from collaboration.services import notify_trip
 
-from . import services
+from . import pipeline, services
 from .forms import PreferenceForm, TripForm
 from .models import MemberStatus, Preference, TripRole
 
@@ -31,6 +31,8 @@ class TripCreateView(LoginRequiredMixin, FormView):
 
     def form_valid(self, form):
         trip = services.create_trip(self.request.user, form)
+        if self.request.POST.get("generate") == "1":
+            pipeline.generate(self.request.user, trip.pk)
         return redirect("trips:detail", pk=trip.pk)
 
 
@@ -76,9 +78,28 @@ def trip_detail(request, pk):
     organizer = membership.role == TripRole.ORGANIZER
     return render(request, "trips/detail.html", {
         "trip": trip, "organizer": organizer,
+        "pipeline_run": trip.pipeline_runs.first(),
         "invitations": services.shareable_invitations(trip) if organizer else (),
         "memberships": trip.memberships.filter(status=MemberStatus.ACTIVE).select_related("user").order_by("role", "id"),
     })
+
+
+@never_cache
+@login_required
+@require_safe
+def pipeline_status(request, pk):
+    trip = services.trip_membership(request.user, pk).trip
+    return render(request, "trips/pipeline_status.html", {"trip": trip, "pipeline_run": trip.pipeline_runs.first()})
+
+
+@login_required
+@require_POST
+def generate_trip(request, pk):
+    try:
+        pipeline.generate(request.user, pk)
+    except ValueError as error:
+        messages.warning(request, str(error))
+    return redirect("trips:detail", pk=pk)
 
 
 @login_required

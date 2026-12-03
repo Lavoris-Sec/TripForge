@@ -32,6 +32,7 @@ HOUSING_TYPES = {
     "hotel": HousingType.HOTEL, "motel": HousingType.HOTEL, "hostel": HousingType.HOSTEL,
     "guest_house": HousingType.ROOM, "apartment": HousingType.APARTMENT, "chalet": HousingType.HOUSE,
 }
+HOUSING_FILTER = '["tourism"~"^(hotel|motel|hostel|guest_house|apartment|chalet)$"]'
 
 
 def _elements(query):
@@ -103,8 +104,7 @@ def _named_elements(elements):
         }, tags
 
 
-def nearby_sights(longitude=None, latitude=None, *, city=None, interests=""):
-    coordinates = (longitude, latitude) if longitude is not None else None
+def _sight_filters(interests):
     # Prefer the category explicitly requested, without interpolating user text into QL.
     words = interests.casefold()
     filters = []
@@ -114,9 +114,49 @@ def nearby_sights(longitude=None, latitude=None, *, city=None, interests=""):
         filters.append(SIGHT_FILTERS[1])
     if "музе" in words:
         filters.append('["tourism"="museum"]')
-    elements, _ = _search(filters or SIGHT_FILTERS, city=city, coordinates=coordinates)
-    return [{**record, "category": SIGHT_LABELS.get(record["category"], record["category"])}
-            for record, _ in _named_elements(elements)]
+    return filters or SIGHT_FILTERS
+
+
+def _sight_records(elements):
+    results = []
+    for record, tags in _named_elements(elements):
+        if tags.get("tourism") in HOUSING_TYPES:
+            continue
+        record["category"] = SIGHT_LABELS.get(record["category"], record["category"])
+        street, number = (str(tags.get(tag, "")).strip() for tag in ("addr:street", "addr:housenumber"))
+        record["address"] = " ".join(filter(None, (street, number)))[:200]
+        # A plain daily interval is safe to reuse. Weekly and seasonal rules need a parser.
+        hours = re.fullmatch(r"((?:[01][0-9]|2[0-3]):[0-5][0-9])-((?:[01][0-9]|2[0-3]):[0-5][0-9])",
+                             str(tags.get("opening_hours", "")))
+        if hours and hours[1] < hours[2]:
+            record["open_from"], record["open_until"] = hours.groups()
+        results.append(record)
+    return results
+
+
+def nearby_sights(longitude=None, latitude=None, *, city=None, interests=""):
+    coordinates = (longitude, latitude) if longitude is not None else None
+    elements, _ = _search(_sight_filters(interests), city=city, coordinates=coordinates)
+    return _sight_records(elements)
+
+
+def trip_discovery(criteria, coordinates, interests):
+    """Fetch housing and places in one Overpass call under the provider cooldown."""
+    sights, housing = [], []
+    if coordinates is None:
+        coordinates = city_point(criteria.city)
+    if coordinates is None:
+        raise RoutingUnavailable("Укажите координаты города для поиска по OpenStreetMap.")
+    longitude, latitude = validate_coordinate(coordinates)
+    area = f"around:1500,{latitude:.4f},{longitude:.4f}"
+    # Separate output limits so that a dense group of attractions cannot hide lodging.
+    sight_queries = "".join(f'nwr({area}){tag}["name"];' for tag in _sight_filters(interests))
+    query = f'[out:json][timeout:8];nwr({area}){HOUSING_FILTER}["name"];out center 30;({sight_queries});out center 30;'
+    elements, fetched_at = _elements(query)
+    for element in elements:
+        if isinstance(element, dict) and isinstance(element.get("tags"), dict):
+            (housing if element["tags"].get("tourism") in HOUSING_TYPES else sights).append(element)
+    return OpenStreetMapHousing.normalize(criteria, housing, fetched_at), _sight_records(sights)
 
 
 class OpenStreetMapHousing:
@@ -126,11 +166,14 @@ class OpenStreetMapHousing:
         self.coordinates = coordinates
 
     def search(self, criteria):
-        filters = ('["tourism"~"^(hotel|motel|hostel|guest_house|apartment|chalet)$"]',)
         try:
-            elements, fetched_at = _search(filters, city=criteria.city, coordinates=self.coordinates)
+            elements, fetched_at = _search((HOUSING_FILTER,), city=criteria.city, coordinates=self.coordinates)
         except RoutingUnavailable as error:
             return SearchResult(diagnostics=(Diagnostic(self.source, "unavailable", str(error)),), complete=False)
+        return self.normalize(criteria, elements, fetched_at)
+
+    @staticmethod
+    def normalize(criteria, elements, fetched_at):
         records, references = [], []
         for item, tags in _named_elements(elements):
             kind = HOUSING_TYPES.get(tags.get("tourism"))
@@ -148,12 +191,12 @@ class OpenStreetMapHousing:
                 ))
                 continue
             records.append(Listing(
-                source=self.source, external_id=item["external_id"], source_url=item["source_url"],
+                source="osm", external_id=item["external_id"], source_url=item["source_url"],
                 title=item["name"], type=kind, city=criteria.city, address=address,
                 latitude=Decimal(str(item["latitude"])), longitude=Decimal(str(item["longitude"])), capacity=capacity,
                 room_count=None, price=Decimal(price[1]), currency="BYN", price_unit=PriceUnit.NIGHT,
                 fees=None, price_from=False, fetched_at=fetched_at, provenance=Provenance.LIVE,
             ))
         return SearchResult(tuple(records), (
-            Diagnostic(self.source, "ok", f"С ценой и вместимостью: {len(records)}. Справочных объектов: {len(references)}."),
+            Diagnostic("osm", "ok", f"С ценой и вместимостью: {len(records)}. Справочных объектов: {len(references)}."),
         ), references=tuple(references))

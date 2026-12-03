@@ -3,10 +3,13 @@
 {% block content %}
 <section class="panel form-panel">
     <h1>{% if object %}Редактирование поездки{% else %}Новая поездка{% endif %}</h1>
-    <form method="post">
+    <form method="post" data-pending>
         {% csrf_token %}
         {{ form.as_div }}
-        <p><button type="submit">Сохранить</button></p>
+        <p class="nav-links">
+            <button type="submit">Сохранить</button>
+            {% if not object %}<button type="submit" name="generate" value="1">Сформировать путешествие</button>{% endif %}
+        </p>
     </form>
 </section>
 {% endblock %}

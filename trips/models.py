@@ -108,3 +108,27 @@ class Preference(models.Model):
                 name="preference_valid_budget",
             ),
         ]
+
+
+class PipelineRun(models.Model):
+    class Status(models.TextChoices):
+        RUNNING = "running", "Выполняется"
+        COMPLETE = "complete", "Готово"
+        PARTIAL = "partial", "Частично готово"
+        FAILED = "failed", "Прервано"
+
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="pipeline_runs")
+    status = models.CharField(max_length=8, choices=Status, default=Status.RUNNING)
+    started_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    stages = models.JSONField(default=list, blank=True)
+    budget = models.JSONField(default=dict, blank=True)
+    housing_search = models.ForeignKey(
+        "accommodations.SearchRun", on_delete=models.SET_NULL, null=True, blank=True,
+    )
+
+    class Meta:
+        ordering = ["-pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["trip"], condition=Q(status="running"), name="pipeline_one_running"),
+        ]

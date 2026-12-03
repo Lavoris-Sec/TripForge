@@ -62,6 +62,10 @@ class JourneyForm(forms.ModelForm):
 class PlaceForm(forms.ModelForm):
     visit_minutes = forms.IntegerField(label="Время посещения, мин", min_value=1, max_value=720, initial=60)
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["open_until"].widget.attrs["data-after"] = self["open_from"].id_for_label
+
     class Meta:
         model = Place
         fields = (
@@ -130,6 +134,7 @@ class DayForm(forms.ModelForm):
         self.trip = trip
         super().__init__(*args, **kwargs)
         self.fields["date"].widget.attrs.update(min=trip.start_date.isoformat(), max=trip.end_date.isoformat())
+        self.fields["end_time"].widget.attrs["data-after"] = self["start_time"].id_for_label
 
     def clean(self):
         data = super().clean()
