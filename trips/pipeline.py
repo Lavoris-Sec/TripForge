@@ -14,6 +14,7 @@ from collaboration.services import notify_trip
 from itineraries import services as routing
 from itineraries.models import Deal, ItineraryDay, ItineraryStop, Journey, Place
 from itineraries.scheduling import propose_stops
+from providers.address import AddressResolver
 from providers.cities import city_point
 from providers.contracts import Diagnostic, SearchCriteria, SearchResult
 from providers.geonames import housing_references, place_references
@@ -25,7 +26,6 @@ from .models import MemberStatus, PipelineRun, Preference
 from .services import lock_trip_for
 
 MAX_DAYS = 14
-MAX_ADDRESS_LOOKUPS = 6
 RUN_TTL = timedelta(minutes=5)
 
 
@@ -43,6 +43,7 @@ def _finish(run, status):
     PipelineRun.objects.filter(pk=run.pk, status=PipelineRun.Status.RUNNING).update(
         status=status, finished_at=run.finished_at, stages=run.stages,
         housing_search=run.housing_search, budget=run.budget, intelligence=run.intelligence,
+        search_stats=run.search_stats,
     )
 
 
@@ -75,29 +76,19 @@ def _locate(run, trip, journey):
     return coordinates
 
 
-def _geocode_housing(run, result):
-    records, looked_up, resolved = [], 0, 0
-    for record in result.records:
-        if (record.latitude is None or record.longitude is None) and record.address and looked_up < MAX_ADDRESS_LOOKUPS:
-            looked_up += 1
-            try:
-                match = geocode(f"{record.address}, {record.city}", address_only=True)
-            except RoutingUnavailable:
-                pass
-            else:
-                record = replace(
-                    record, latitude=Decimal(str(match["latitude"])), longitude=Decimal(str(match["longitude"])),
-                )
-                resolved += 1
-        records.append(record)
+def _geocode_housing(run, result, locator):
+    records = [locator.resolve(record)[0] for record in result.records]
     missing = sum(item.latitude is None or item.longitude is None for item in records)
+    resolved = sum(value is not None for value in locator.attempted.values())
     _step(run, "Координаты жилья", "warning" if missing else "ok",
-          f"Уточнено по адресу: {resolved} из {looked_up}. Без координат: {missing}.", "Источник / HeiGIT")
+          f"Уточнено по адресу: {resolved} из {len(locator.attempted)}. Без координат: {missing}.",
+          "Источник / HeiGIT / Photon")
     return replace(result, records=tuple(records))
 
 
-def _discover(run, trip, criteria, coordinates, interests):
-    web = intelligence.discover(trip, criteria)
+def _discover(run, trip, criteria, coordinates, interests, *, continuation):
+    locator = AddressResolver(locate=geocode)
+    web = intelligence.discover(trip, criteria, locator=locator, continuation=continuation)
     try:
         result, sights = trip_discovery(criteria, coordinates, interests)
     except RoutingUnavailable as error:
@@ -127,7 +118,7 @@ def _discover(run, trip, criteria, coordinates, interests):
         _step(run, "Поиск мест", "ok", f"Мест: {len(sights)}.", "OpenStreetMap")
     _step(run, "Скидки", "ok" if web.deals else "warning",
           f"Акций со сроком окончания не раньше даты выезда: {len(web.deals)}.", "Tavily")
-    return _geocode_housing(run, result), [*sights, *web.places], web
+    return _geocode_housing(run, result, locator), [*sights, *web.places], web
 
 
 def _route(run, trip, journey, coordinates):
@@ -202,6 +193,7 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result,
         journey.save()
 
     run.intelligence = list(web.cards)
+    run.search_stats = web.stats
     for deal in web.deals:
         Deal.objects.get_or_create(trip=trip, source_url=deal["source_url"], defaults=deal)
     run.housing_search = housing.run_search(user, trip.pk, demo=False, source_result=result)
@@ -209,8 +201,11 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result,
     if plan is not None and (plan.demo or plan.run.criteria != housing.criteria_snapshot(trip)):
         plan = None
     if plan is None and run.housing_search.plans:
-        preferred = next((index for index, row in enumerate(run.housing_search.plans)
-                          if "balanced" in row["labels"]), 0)
+        choices = list(enumerate(run.housing_search.plans))
+        preferred = min(choices, key=lambda pair: (
+            not (pair[1]["verified_availability"] and not pair[1]["estimated_price"]),
+            "balanced" not in pair[1]["labels"], pair[0],
+        ))[0]
         plan = housing.save_plan(user, trip.pk, run.housing_search.pk, preferred, notify=False)
     _step(run, "Комбинации жилья", "ok" if plan else "warning",
           f"Подходящих комбинаций: {len(run.housing_search.plans)}. "
@@ -235,7 +230,7 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result,
             else PipelineRun.Status.COMPLETE)
 
 
-def generate(user, trip_id):
+def generate(user, trip_id, *, continuation=False):
     with transaction.atomic():
         trip = lock_trip_for(user, trip_id, organizer=True).trip
         if trip.is_demo:
@@ -265,7 +260,8 @@ def generate(user, trip_id):
     journey = old_journey or Journey(trip=trip)
     try:
         coordinates = _locate(run, trip, journey)
-        result, sights, web = _discover(run, trip, criteria, coordinates.get("destination"), interests)
+        result, sights, web = _discover(run, trip, criteria, coordinates.get("destination"), interests,
+                                        continuation=continuation)
         route = _route(run, trip, journey, coordinates)
         _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web)
     except Exception:

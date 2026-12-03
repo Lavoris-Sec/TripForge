@@ -1,5 +1,6 @@
 """Verify extracted fields against the exact search hit before they affect planning."""
 
+import json
 import re
 from dataclasses import replace
 from datetime import date
@@ -15,10 +16,10 @@ MONEY = re.compile(
     r"(BYN|USD|EUR|RUB|₽|бел\.?\s*руб\.?|белорусских рублей)(?![\w])", re.I,
 )
 CAPACITY = re.compile(
-    r"(?<!\d)([1-9]\d{0,2})\s*(?:гост\w*|человек\w*|спальн\w*\s+мест\w*)\b|"
+    r"(?<!\d)(?<!\d )([1-9]\d{0,2})\s*(?:гост\w*|человек\w*|спальн\w*\s+мест\w*)\b|"
     r"(?:гостей|спальных мест|вместимость)\s*[:–-]\s*([1-9]\d{0,2})\b", re.I,
 )
-NIGHT = re.compile(r"^(?:\s*[/–—-]\s*|\s+за\s+|\s+в\s+)(?:ночь|сутки|night)\b", re.I)
+NIGHT = re.compile(r"^(?:\s*[/–—-]\s*|\s+за\s+|\s+в\s+)(?:1\s+)?(?:ночь|сутки|night)\b", re.I)
 STAY = re.compile(r"^\s+за\s+(?:весь\s+период|проживание|все\s+ночи)\b", re.I)
 CATALOG = re.compile(
     r"подборк|каталог|все объявления|найдено\s+\d+|лучши[ех]\s|топ[- ]?\d+|сравнени|"
@@ -36,6 +37,16 @@ PLACE_WORDS = {
     "театр": r"театр|кинотеатр", "ресторан": r"кафе|ресторан|кофейн",
     "достопримечательность": r"замок|площадь|собор|памятник|усадьба|центр искусств",
 }
+ADDRESS = re.compile(
+    r"\b(?:ул(?:ица|\.)|проспект|пр-т|переулок|пер\.)\s+[А-ЯЁA-Z][\w .-]{2,45},?\s+\d{1,4}[\w/.-]*",
+    re.I,
+)
+ADDRESS_SUFFIX = re.compile(r"\b(?:[А-ЯЁA-Z][а-яёa-z-]+\s+){1,3}(?:улица|ул\.|проспект|переулок),?\s+\d{1,4}[\w/.-]*")
+RATE_CAPACITY = re.compile(r"(?:включает проживание|цена (?:за|для))\s+(?:не более\s+|до\s+)?(\d{1,3})\s+гост\w*", re.I)
+MAX_CAPACITY = re.compile(r"максимум\s+(?:гостей\s*[:–-]?\s*(\d{1,3})|(\d{1,3})\s+гост\w*)", re.I)
+GUEST_SUPPLEMENT = re.compile(r"^\W*(?:за\s+(?:1\s+)?(?:сутки|ночь)\s*)?доплата\s+за\s+каждого"
+                              r"\s+дополнительного\s+гостя\s+свыше\s+(\d{1,3})\b", re.I)
+SUGGESTIONS = re.compile(r"\b(?:похожие (?:объявления|объекты)|вам также понравится|другие предложения)\b", re.I)
 
 
 def _literal(value, text, limit=200):
@@ -67,13 +78,14 @@ def _prices(text):
 
 
 def location_matches(city, text):
-    word = city.casefold().strip().split(",")[0]
+    word = city.casefold().strip().split(",")[0].replace("і", "и")
     alternatives = {
-        "минск": r"минск\w*|minsk", "гродно": r"гродно|гроднен\w*|grodno|hrodna",
-        "брест": r"брест\w*|brest", "витебск": r"витебск\w*|vitebsk",
-        "гомель": r"гомел\w*|gomel", "могилёв": r"могил[её]в\w*|mogilev",
+        "минск": r"минск\w*|minsk", "гродно": r"гродн[оа]|гроднен\w*|grodno|hrodna",
+        "брест": r"бр[еэ]ст\w*|brest", "витебск": r"ви[тц]ебск\w*|vitebsk",
+        "гомель": r"гомел\w*|gomel", "могилёв": r"могил[её]в\w*|магилеў|mogilev",
     }
-    return bool(re.search(rf"(?<!\w)(?:{alternatives.get(word, re.escape(word))})(?!\w)", text, re.I))
+    return bool(re.search(rf"(?<!\w)(?:{alternatives.get(word, re.escape(word))})(?!\w)",
+                          text.casefold().replace("і", "и")))
 
 
 def _inferred_kind(title, quote, topics):
@@ -97,18 +109,86 @@ def _coordinates(row, text):
     return (round(lat, 6), round(lon, 6)) if re.search(pair, text) else (None, None)
 
 
+def is_catalog(hit):
+    url = urlsplit(hit.url)
+    if url.hostname == "travel.kufar.by":
+        return not re.fullmatch(r"/vi/[^/]+/\d+/?", url.path)
+    if (url.hostname or "").endswith(".sutochno.ru"):
+        return not bool(re.fullmatch(r"/\d+/?", url.path))
+    if url.hostname == "realt.by" and "flat-for-day" in url.path:
+        return not bool(re.search(r"/object/\d+/?$", url.path))
+    if url.hostname == "kvartirka.com":
+        return not bool(re.fullmatch(r"/residence/\d+/?", url.path))
+    if re.search(r"/(?:maps|listing-category|area|location|deshevo|ulica-[^/]+)(?:/|$)", url.path, re.I):
+        return True
+    if (re.match(r"(?:снять|аренда|квартиры|апартаменты)\s", hit.title, re.I)
+            and not re.search(r"/\d{4,}/?$", url.path)):
+        return True
+    return bool(CATALOG.search(hit.title) or url.path == "/")
+
+
+def _capacity_facts(text):
+    for match in CAPACITY.finditer(text):
+        number = int(match[1] or match[2])
+        prefix = text[max(0, match.start() - 40):match.start()]
+        if re.search(r"(?:отзыв\w*|оценок|принимал[аи]?|побывал[аи]?|на основе)\s*[:–-]?\s*$", prefix, re.I):
+            continue
+        if number <= 30 or match[2] or "спальн" in match[0].casefold():
+            yield number, match[0]
+
+
+def _entity_metadata(text, city):
+    """Read only explicit JSON-LD blocks supplied by the search provider."""
+    for block in re.findall(r"JSON-LD\s+(.*?)\s+JSON-LD-END", text, re.S)[:5]:
+        try:
+            data = json.loads(block)
+        except (ValueError, RecursionError):
+            continue
+        candidates = data if isinstance(data, list) else data.get("@graph", [data]) if isinstance(data, dict) else []
+        if not isinstance(candidates, list):
+            continue
+        for item in candidates[:20]:
+            if not isinstance(item, dict) or item.get("@type") not in ("Apartment", "Accommodation", "VacationRental"):
+                continue
+            contained = item.get("containsPlace")
+            room = contained if isinstance(contained, dict) else item
+            address = item.get("address") or room.get("address")
+            if (not isinstance(address, dict) or not isinstance(address.get("streetAddress"), str)
+                    or not address["streetAddress"].strip()
+                    or not location_matches(city, str(address.get("addressLocality", "")))):
+                continue
+            geo = item.get("geo") or room.get("geo") or {}
+            try:
+                coordinates = (float(geo["latitude"]), float(geo["longitude"]))
+                if not 51 <= coordinates[0] <= 57 or not 23 <= coordinates[1] <= 33:
+                    coordinates = (None, None)
+            except (KeyError, TypeError, ValueError):
+                coordinates = (None, None)
+            occupancy = room.get("occupancy")
+            capacity = occupancy.get("value") if isinstance(occupancy, dict) else None
+            if type(capacity) is not int or not 1 <= capacity <= 1000:
+                capacity = None
+            return address.get("streetAddress"), capacity, coordinates
+    return None, None, (None, None)
+
+
 def _price_and_capacity(text, quote, row):
     """Keep commercial facts only when the same compact passage supports them."""
     for passage in filter(None, (quote, *re.split(r"\[\.\.\.\]|\s+[|]\s+", text))):
         for amount, currency, unit, price_match in _prices(passage):
             nearby = passage[max(0, price_match.start() - 115):price_match.end() + 115]
-            counted = [int(match[1] or match[2]) for match in CAPACITY.finditer(nearby)]
+            counted = [count for count, _ in _capacity_facts(nearby)]
             preceding = passage[max(0, price_match.start() - 24):price_match.start()]
+            following = passage[price_match.end():price_match.end() + 150]
             if re.search(r"(?:сбор|залог|доплат\w*|уборк\w*)\s*[:–-]?\s*$", preceding, re.I):
+                continue
+            if GUEST_SUPPLEMENT.match(following) or re.match(r"^\W*плата за уборку", following, re.I):
                 continue
             if (quote and passage == quote) or unit:
                 # Ambiguous amounts, including nonadjacent prices from a catalog, are display-only.
-                if len({(p, c) for p, c, _, _ in _prices(nearby)}) != 1:
+                next_price = MONEY.search(following)
+                price_terms = following[:next_price.start()] if next_price else following
+                if len({(p, c) for p, c, _, _ in _prices(nearby)}) != 1 and not RATE_CAPACITY.search(price_terms):
                     continue
                 count = min(counted, default=None)
                 if row.get("capacity") is not None and row["capacity"] != count:
@@ -121,6 +201,54 @@ def _price_and_capacity(text, quote, row):
                         continue
                 return amount, currency, unit, count, nearby[:240]
     return None, None, None, None, quote
+
+
+def _verified_commercial_facts(text, quotes, row, direct):
+    amount, currency, unit, capacity, price_evidence = _price_and_capacity(
+        text, quotes["price"] or quotes["general"], row,
+    )
+    if direct:
+        # A listing page can list occupancy in amenities and the single-unit price elsewhere.
+        amount, currency, unit, nearby_capacity, price_evidence = _price_and_capacity(
+            text, quotes["price"] or quotes["general"], {},
+        )
+        unit_matches = {(value, code, period) for value, code, period, _ in _prices(quotes["unit"]) if period}
+        unit = unit or next((period for value, code, period in unit_matches if value == amount and code == currency), None)
+        count_text = quotes["capacity"] or text
+        observed = {count for count, _ in _capacity_facts(count_text)}
+        rate_limits = [int(value) for value in RATE_CAPACITY.findall(text)]
+        if rate_limits:
+            capacity = min(rate_limits)
+        elif len(observed) == 1:
+            capacity = observed.pop()
+        else:
+            capacity = nearby_capacity
+        if amount is None:
+            isolated = list(_prices(quotes["price"] or text))
+            if len(isolated) == 1:
+                candidate, code, _, match = isolated[0]
+                fragment = (quotes["price"] or text)[max(0, match.start() - 55):match.end() + 40]
+                if re.search(r"цена|стоимость|тариф|итого", fragment, re.I) and not re.search(
+                    r"залог|сбор|уборк|доплат", fragment, re.I,
+                ):
+                    amount, currency, price_evidence = candidate, code, fragment
+    return amount, currency, unit, capacity, price_evidence
+
+
+def _supplement_for_group(text, currency, capacity, guests):
+    """Increase priced occupancy only when the listing states both the maximum and surcharge."""
+    maxima = {int(match[1] or match[2]) for match in MAX_CAPACITY.finditer(text)}
+    if len(maxima) != 1 or not capacity or capacity >= guests:
+        return None
+    maximum = maxima.pop()
+    if not capacity < guests <= maximum:
+        return None
+    for amount, code, period, match in _prices(text):
+        condition = GUEST_SUPPLEMENT.match(text[match.end():])
+        if code == currency and period == "night" and condition and int(condition[1]) == capacity:
+            excerpt = text[match.start():match.end() + condition.end()][:240]
+            return amount * (guests - capacity), excerpt
+    return None
 
 
 def _availability(criteria, row, quote):
@@ -136,27 +264,46 @@ def _availability(criteria, row, quote):
     return Availability.UNKNOWN, None, None
 
 
-def verify_hit(criteria, hit, topics, row):
+def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
     # URL, title and timestamps are anchored to Tavily. The model cannot add a hit.
     combined = f"{hit.title} {hit.text}"
-    quote = _literal(row.get("quote"), hit.text, 240) or ""
+    text = " [...] ".join(SUGGESTIONS.split(part, maxsplit=1)[0] for part in hit.text.split(" [...] "))
+    quotes = {field: _literal(row.get(f"{field}_quote"), text, 240) or ""
+              for field in ("price", "capacity", "unit", "address", "availability")}
+    quote = _literal(row.get("quote"), text, 240) or ""
+    quotes["general"] = quote
     name = _literal(row.get("title"), combined, 120) or hit.title[:120]
     inferred = _inferred_kind(name, quote, topics)
     url = urlsplit(hit.url)
-    is_catalog = CATALOG.search(hit.title) or url.path == "/" or (
-        url.hostname == "travel.kufar.by" and not re.fullmatch(r"/vi/[^/]+/\d+/?", url.path)
+    kind = inferred if not is_catalog(hit) and location_matches(criteria.city, combined) else None
+    direct = kind == "housing" and (
+        bool(re.search(r"/\d{4,}/?$", url.path)) or bool(quotes["address"] and quotes["capacity"])
     )
-    kind = inferred if not is_catalog and location_matches(criteria.city, combined) else None
-    amount, currency, unit, capacity, price_evidence = _price_and_capacity(hit.text, quote, row)
+    amount, currency, unit, capacity, price_evidence = _verified_commercial_facts(text, quotes, row, direct)
     quote = quote or price_evidence
-    address = _literal(row.get("address"), hit.text)
+    address = _literal(row.get("address"), quotes["address"] or text)
     if address and not re.search(r"\d|улиц|проспект|переул", address, re.I):
         address = None
-    lat, lon = _coordinates(row, quote or hit.text)
+    if not address and kind == "housing" and direct:
+        match = ADDRESS.search(hit.title) or ADDRESS_SUFFIX.search(hit.title) or ADDRESS.search(text)
+        address = match[0].rstrip(".,") if match else None
+    lat, lon = _coordinates(row, text)
+    if kind == "housing" and not address:
+        lat, lon = None, None
+    coordinate_source = "источник" if lat is not None else None
+    if kind == "housing":
+        street, occupancy, coordinates = _entity_metadata(text, criteria.city)
+        address = address or plain_text(street, 200) or None
+        capacity = capacity or occupancy
+        if lat is None and coordinates[0] is not None:
+            lat, lon = coordinates
+            coordinate_source = "JSON-LD"
     fees = None
-    for fee, fee_currency, _, match in _prices(hit.text):
-        prefix = hit.text[max(0, match.start() - 24):match.start()]
-        if fee_currency == currency and re.search(r"(?:финальн\w+ уборк\w*|разов\w+ сбор)\s*[:–-]?\s*$", prefix, re.I):
+    for fee, fee_currency, _, match in _prices(text):
+        prefix = text[max(0, match.start() - 24):match.start()]
+        following = text[match.end():match.end() + 30]
+        if fee_currency == currency and (re.search(r"(?:финальн\w+ уборк\w*|разов\w+ сбор)\s*[:–-]?\s*$", prefix, re.I)
+                                         or re.match(r"^\W*плата за уборку", following, re.I)):
             fees = fee
             break
     source = url.hostname
@@ -165,27 +312,86 @@ def verify_hit(criteria, hit, topics, row):
         "address": address, "price": str(amount) if amount is not None else None, "unit": unit,
         "currency": currency, "capacity": capacity, "fees": str(fees) if fees is not None else None,
         "latitude": lat, "longitude": lon, "evidence": quote or None,
+        "facts": {**{field: snippet for field, snippet in quotes.items() if snippet and field != "general"},
+                  **({"price": price_evidence} if price_evidence and not quotes["price"] else {})},
+        "coordinate_source": coordinate_source,
         "fetched_at": hit.fetched_at.isoformat(), "published": hit.published,
         "availability": Availability.UNKNOWN, "availability_from": None, "availability_to": None,
     }
     listing, place, deal = None, None, None
     if kind == "housing":
-        availability, start, end = _availability(criteria, row, quote)
+        availability, start, end = _availability(criteria, row, quotes["availability"] or quote)
         card.update(availability=availability, availability_from=start.isoformat() if start else None,
                     availability_to=end.isoformat() if end else None)
         housing_type = next((value for value, pattern in HOUSING_WORDS.items() if re.search(pattern, name, re.I)), None)
         card["housing_type"] = housing_type
-        if amount is not None and currency == "BYN" and unit and capacity and housing_type:
+        if unit and price_evidence and not card["facts"].get("unit"):
+            card["facts"]["unit"] = price_evidence
+        if capacity and not card["facts"].get("capacity"):
+            fact = next((value for count, value in _capacity_facts(text) if count == capacity), None)
+            if fact:
+                card["facts"]["capacity"] = fact
+        if address and not card["facts"].get("address"):
+            card["facts"]["address"] = address
+        date_price = unit != "stay" or (
+            evidenced_date(criteria.check_in.isoformat(), price_evidence or "")
+            and evidenced_date(criteria.check_out.isoformat(), price_evidence or "")
+        )
+        confirmed_price = bool(date_price and availability == Availability.AVAILABLE and fees is not None
+                               and evidenced_date(criteria.check_in.isoformat(), price_evidence or "")
+                               and evidenced_date(criteria.check_out.isoformat(), price_evidence or "")
+                               and not re.search(r"\bот\s+\d", price_evidence or "", re.I))
+        card["verified_price"] = confirmed_price
+        supplement = _supplement_for_group(text, currency, capacity, criteria.guests) if unit == "night" and direct else None
+        calculated_price = amount
+        if supplement and amount is not None:
+            extra, fragment = supplement
+            calculated_price += extra
+            capacity = criteria.guests
+            card.update(capacity=capacity, group_price=str(calculated_price), guest_supplement=str(extra))
+            card["facts"]["guest_supplement"] = fragment
+        if rub_rate and currency == "RUB" and calculated_price is not None:
+            calculated_price = (calculated_price * rub_rate).quantize(Decimal("0.01"))
+            fees = (fees * rub_rate).quantize(Decimal("0.01")) if fees is not None else None
+            card["price_byn"] = str(calculated_price)
+            card["rub_rate"] = str(rub_rate)
+            confirmed_price = False
+            card["verified_price"] = False
+        in_byn = currency == "BYN" or currency == "RUB" and "price_byn" in card
+        missing = []
+        if amount is None:
+            missing.append("цена")
+        if currency and not in_byn:
+            missing.append("тариф в BYN")
+        if not unit:
+            missing.append("период оплаты")
+        elif not date_price:
+            missing.append("период тарифа совпадает с выбранными датами")
+        if not capacity:
+            missing.append("вместимость")
+        if not address:
+            missing.append("адрес")
+        if fees is None:
+            missing.append("сборы")
+        if lat is None:
+            missing.append("точные координаты для расчёта расстояния")
+        if availability == Availability.UNKNOWN:
+            missing.append("доступность на даты")
+        card["missing"] = missing
+        card["classification"] = "reference"
+        if amount is not None and in_byn and unit and date_price and capacity and housing_type:
             try:
                 listing = normalize_listing({
                     "source": "tavily", "source_url": hit.url, "title": name, "type": housing_type,
-                    "city": criteria.city, "price": amount, "currency": currency, "price_unit": unit,
-                    "capacity": capacity, "address": address, "fees": fees, "price_from": True,
+                    "city": criteria.city, "price": calculated_price, "currency": "BYN", "price_unit": unit,
+                    "capacity": capacity, "address": address, "fees": fees, "price_from": not confirmed_price,
                     "latitude": lat, "longitude": lon,
                 }, Provenance.LIVE, hit.fetched_at)
                 if availability != Availability.UNKNOWN:
                     listing = replace(listing, availability=availability, availability_from=start,
                                       availability_to=end, availability_checked_at=hit.fetched_at)
+                if availability != Availability.UNAVAILABLE:
+                    card["classification"] = "confirmed" if confirmed_price else "preliminary"
             except ValueError:
                 pass
     if kind == "place":

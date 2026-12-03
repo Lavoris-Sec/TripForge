@@ -1,0 +1,35 @@
+{% for card in cards %}
+    {% if card.kind == "housing" %}
+        <article>
+            <h3><a href="{{ card.url }}" rel="noreferrer">{{ card.title }}</a></h3>
+            <p>{{ card.source }} · {{ card.address|default:"адрес неизвестен" }}
+                · <time datetime="{{ card.fetched_at }}">{{ card.fetched_at }}</time>
+                {% if card.classification == "confirmed" %}· подтверждено на даты поездки
+                {% elif card.classification == "preliminary" %}· предварительное предложение
+                {% else %}· справочное предложение{% endif %}
+            </p>
+            <p>{% if card.price != None %}{{ card.price }} {{ card.currency }}{% else %}цена неизвестна{% endif %}
+                {% if card.unit == "night" %} за ночь{% elif card.unit == "stay" %} за проживание{% endif %}
+                {% if card.group_price %} · {{ card.group_price }} {{ card.currency }} за группу с доплатой{% endif %}
+                {% if card.price_byn %} · ориентировочно {{ card.price_byn }} BYN по курсу НБРБ{% endif %}
+                · {% if card.capacity %}до {{ card.capacity }} чел.{% else %}вместимость неизвестна{% endif %}
+                {% if card.availability == "available" %}· источник указал доступность
+                {% elif card.availability == "unavailable" %}· источник указал недоступность
+                {% else %}· доступность на даты требует проверки{% endif %}
+            </p>
+            {% if card.coordinate_source %}<p>Координаты: {{ card.coordinate_source }}.</p>{% endif %}
+            {% if card.missing %}<p>Требуют уточнения: {{ card.missing|join:", " }}.</p>{% endif %}
+            {% if card.exclusion %}<p>{{ card.exclusion }}</p>{% endif %}
+            {% if card.facts %}
+                <details><summary>Фрагменты источника</summary><ul>
+                    {% if card.facts.price %}<li>Цена · {{ card.facts.price }}</li>{% endif %}
+                    {% if card.facts.capacity %}<li>Вместимость · {{ card.facts.capacity }}</li>{% endif %}
+                    {% if card.facts.unit %}<li>Период оплаты · {{ card.facts.unit }}</li>{% endif %}
+                    {% if card.facts.address %}<li>Адрес · {{ card.facts.address }}</li>{% endif %}
+                    {% if card.facts.availability %}<li>Доступность · {{ card.facts.availability }}</li>{% endif %}
+                    {% if card.facts.guest_supplement %}<li>Доплата за гостя · {{ card.facts.guest_supplement }}</li>{% endif %}
+                </ul></details>
+            {% endif %}
+        </article>
+    {% endif %}
+{% endfor %}

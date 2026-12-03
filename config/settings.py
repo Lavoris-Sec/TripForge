@@ -52,6 +52,7 @@ if os.environ.get('DJANGO_TRUST_PROXY_SSL_HEADER') == '1':
 HEIGIT_API_KEY = os.environ.get('HEIGIT_API_KEY', '').strip()
 TRIPFORGE_OVERPASS_ENABLED = os.environ.get('TRIPFORGE_OVERPASS_ENABLED') == '1'
 TRIPFORGE_OVERPASS_INSTANCE = os.environ.get('TRIPFORGE_OVERPASS_INSTANCE') or 'private-coffee'
+TRIPFORGE_PHOTON_ENABLED = os.environ.get('TRIPFORGE_PHOTON_ENABLED') == '1'
 TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
 BRAVE_SEARCH_API_KEY = os.environ.get('BRAVE_SEARCH_API_KEY', '').strip()
 TAVILY_API_KEY = os.environ.get('TAVILY_API_KEY', '').strip()
@@ -71,7 +72,7 @@ def bounded_setting(name, default, ceiling):
 
 
 TRIPFORGE_SEARCH_MONTHLY_LIMIT = bounded_setting('TRIPFORGE_SEARCH_MONTHLY_LIMIT', 900, 1000)
-TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP = bounded_setting('TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP', 3, 10)
+TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP = bounded_setting('TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP', 10, 10)
 
 try:
     TRIPFORGE_MAX_LODGINGS = int(os.environ.get('TRIPFORGE_MAX_LODGINGS') or '3')

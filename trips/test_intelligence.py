@@ -18,7 +18,7 @@ from .models import SearchCounter, Trip
 
 @override_settings(
     SECURE_SSL_REDIRECT=False, TRIPFORGE_INTELLIGENCE_ENABLED=True, GEMINI_MODEL="gemini-3.1-flash-lite",
-    GEMINI_API_KEY="test-gemini", TAVILY_API_KEY="test-tavily",
+    GEMINI_API_KEY="test-gemini", TAVILY_API_KEY="test-tavily", TRIPFORGE_PHOTON_ENABLED=False,
 )
 class IntelligenceTests(TestCase):
     def setUp(self):
@@ -79,11 +79,16 @@ class IntelligenceTests(TestCase):
              "content": "Минск. Квартира Парковая. 90 BYN за сутки, до 2 гостей. улица Ленина 12."},
             {"url": bad, "title": "Квартира с непубличным URL", "content": "Минск. 1 BYN за сутки, до 9 гостей."},
         ]
-        search.side_effect = [
-            {"results": rows}, {"results": [{"url": museum, "title": "Художественный музей Минск",
-                                            "content": "Минск. Художественный музей. Ежедневно 13:00-17:00."}]},
-            {"results": rows},
-        ]
+        def find(_, endpoint, **kwargs):
+            query = kwargs["payload"].get("query", "")
+            if endpoint.endswith("/extract"):
+                return {"results": [], "usage": {"credits": 0}}
+            if "музеи" in query:
+                return {"results": [{"url": museum, "title": "Художественный музей Минск",
+                                     "content": "Минск. Художественный музей. Ежедневно 13:00-17:00."}]}
+            return {"results": rows}
+
+        search.side_effect = find
         extract.return_value = {"items": [
             {"url": first, "title": "Квартира Центральная", "quote": "70 BYN за сутки, до 3 гостей.",
              "address": "улица Ленина 10", "capacity": 3, "price": 70},
@@ -94,7 +99,8 @@ class IntelligenceTests(TestCase):
         ]}
         locate.side_effect = [
             {"longitude": 23.815269, "latitude": 53.698688}, {"longitude": 27.565, "latitude": 53.901},
-            {"longitude": 27.566, "latitude": 53.901}, {"longitude": 27.568, "latitude": 53.901},
+            {"longitude": 27.566, "latitude": 53.901, "label": "улица Ленина 10, Минск"},
+            {"longitude": 27.568, "latitude": 53.901, "label": "улица Ленина 12, Минск"},
         ]
         route.return_value = {"meters": 278000, "seconds": 11200, "profile": "driving-car",
                               "points": [[23.815269, 53.698688], [27.565, 53.901]]}
@@ -112,20 +118,25 @@ class IntelligenceTests(TestCase):
         stop = trip.itinerary_days.first().stops.get(place__source_url=museum)
         self.assertEqual(stop.place.source_url, museum)
         self.assertEqual(stop.start_time.hour, 13)
-        self.assertEqual(search.call_count, 3)
-        self.assertTrue(all(call.kwargs["payload"]["search_depth"] == "basic" for call in search.call_args_list))
-        self.assertEqual(SearchCounter.objects.get(pk=f"trip:{trip.pk}").used, 3)
+        self.assertLessEqual(run.search_stats["reserved"], 10)
+        self.assertEqual(run.search_stats["eligible"], 2)
+        self.assertEqual(run.search_stats["located"], 2)
+        self.assertEqual(SearchCounter.objects.get(pk=f"trip:{trip.pk}").used, run.search_stats["reserved"])
 
     @override_settings(TRIPFORGE_SEARCH_MONTHLY_LIMIT=2, TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP=1)
     @patch("providers.tavily.fetch_json", return_value={"results": []})
     def test_quotas_and_cache(self, fetch):
-        tavily.search(11, "Минск жильё")
-        tavily.search(11, "Минск жильё")
+        for _ in range(3):
+            self.client.post(reverse("trips:create"), self.trip_data)
+        first, second, third = Trip.objects.order_by("pk")
+        tavily.search(first.pk, "Минск жильё")
+        cache.clear()
+        tavily.search(first.pk, "Минск жильё")
         with self.assertRaises(tavily.SearchUnavailable):
-            tavily.search(11, "Минск музей")
-        tavily.search(12, "Минск музей")
+            tavily.search(first.pk, "Минск музей")
+        tavily.search(second.pk, "Минск музей")
         with self.assertRaises(tavily.SearchUnavailable):
-            tavily.search(13, "Минск кафе")
+            tavily.search(third.pk, "Минск кафе")
         self.assertEqual(fetch.call_count, 2)
         self.assertEqual(SearchCounter.objects.get(key__startswith="month:").used, 2)
 
@@ -146,7 +157,9 @@ class IntelligenceTests(TestCase):
         self.assertTrue(listing.price_from)
         self.assertEqual(listing.availability, "unknown")
         self.assertTrue(result.cards[0]["evidence"])
-        self.assertEqual(result.housing.diagnostics[0].code, "fallback")
+        self.assertIn("fallback", [item.code for item in result.housing.diagnostics])
+        self.assertEqual(result.stats["search_requests"], 2)
+        self.assertEqual(result.stats["extract_requests"], 0)
 
     def test_foreign_currency_and_catalog_prices_do_not_enter_engine(self):
         start = timezone.localdate()
@@ -178,3 +191,96 @@ class IntelligenceTests(TestCase):
             "quote": quote, "valid_until": (validity + timedelta(days=1)).isoformat(),
         })
         self.assertIsNone(unverified)
+
+    @override_settings(TRIPFORGE_SEARCH_MONTHLY_LIMIT=3, TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP=3)
+    @patch("providers.tavily.fetch_json")
+    def test_extract_and_advanced_reserve_different_costs_and_only_keep_matching_urls(self, fetch):
+        self.client.post(reverse("trips:create"), self.trip_data)
+        trip = Trip.objects.get()
+        source = "https://posutki.by/listing/1"
+        example = tavily.SearchHit(source, "Квартира в Минске", "адрес", timezone.now())
+        fetch.side_effect = [
+            {"results": [{"url": source, "raw_content": "Стоимость 150 BYN за ночь. 5 гостей."},
+                         {"url": "https://other.by/1", "raw_content": "100 BYN"}], "usage": {"credits": 0}},
+            {"results": [], "usage": {"credits": 2}},
+        ]
+        usage = tavily.Usage()
+        enriched, = tavily.extract(trip.pk, (example,), usage=usage)
+        self.assertIn("150 BYN", enriched.text)
+        tavily.search(trip.pk, "точные адреса", depth="advanced", usage=usage)
+        with self.assertRaises(tavily.SearchUnavailable):
+            tavily.search(trip.pk, "ещё один", usage=usage)
+        self.assertEqual((usage.extract_requests, usage.search_requests, usage.reserved, usage.reported), (1, 1, 3, 2))
+        self.assertEqual(SearchCounter.objects.get(key__startswith="month:").used, 3)
+
+    def test_separate_price_and_capacity_and_json_ld(self):
+        start = timezone.localdate()
+        criteria = SearchCriteria("Минск", start, start + timedelta(days=2), 5)
+        raw = ('JSON-LD {"@type":"VacationRental","address":{"streetAddress":"улица Ленина 12",'
+               '"addressLocality":"Минск"},"geo":{"latitude":53.9,"longitude":27.56}} JSON-LD-END')
+        hit = tavily.SearchHit("https://minsk.sutochno.ru/1912345", "Квартира Минск",
+                               "О квартире: максимум 6 гостей. " + "Удобства и условия. " * 20
+                               + "2000 RUB за ночь. " + raw, timezone.now())
+        card, listing, _, _ = evidence.verify_hit(criteria, hit, {"housing"}, {
+            "price_quote": "2000 RUB за ночь.", "capacity_quote": "максимум 6 гостей.",
+        }, rub_rate=Decimal("0.036"))
+        self.assertEqual(listing.price, Decimal("72.00"))
+        self.assertEqual(listing.capacity, 6)
+        self.assertEqual((listing.latitude, listing.longitude), (Decimal("53.9"), Decimal("27.56")))
+        self.assertEqual(card["coordinate_source"], "JSON-LD")
+        self.assertEqual(card["classification"], "preliminary")
+
+    def test_explicit_nightly_supplement_covers_third_guest(self):
+        start = timezone.localdate()
+        criteria = SearchCriteria("Брест", start, start + timedelta(days=2), 3)
+        hit = tavily.SearchHit(
+            "https://brest.sutochno.ru/2149338", "Квартира, Брест, Кирова улица, 118",
+            "Брест. 3900 ₽ за сутки включает проживание не более 2 гостей. "
+            "500 ₽ за сутки доплата за каждого дополнительного гостя свыше 2. Максимум гостей - 4.",
+            timezone.now(),
+        )
+        card, listing, _, _ = evidence.verify_hit(criteria, hit, {"housing"}, {}, rub_rate=Decimal("0.036"))
+        self.assertEqual((listing.price, listing.capacity), (Decimal("158.40"), 3))
+        self.assertEqual(listing.address, "Кирова улица, 118")
+        self.assertEqual(card["guest_supplement"], "500")
+        self.assertFalse(card["verified_price"])
+
+    def test_guest_review_counts_are_not_capacity(self):
+        start = timezone.localdate()
+        criteria = SearchCriteria("Брест", start, start + timedelta(days=2), 3)
+        hit = tavily.SearchHit("https://brest.sutochno.ru/1589685", "Квартира, Брест",
+                               "Брест. 3 709 гостей оставили отзывы. Цена 100 BYN за ночь.", timezone.now())
+        card, listing, _, _ = evidence.verify_hit(criteria, hit, {"housing"}, {})
+        self.assertIsNone(card["capacity"])
+        self.assertIsNone(listing)
+
+    @patch("providers.gemini.structured", return_value={"items": []})
+    @patch("providers.tavily.search")
+    def test_all_direct_results_are_partitioned_into_small_gemini_batches(self, search, structured):
+        from .intelligence import discover
+
+        search.return_value = tuple(
+            tavily.SearchHit(f"https://realt.by/object/{10001 + i}", f"Квартира {i}, Минск",
+                             "Минск. 100 BYN за ночь, до 5 гостей.", timezone.now())
+            for i in range(5)
+        )
+        self.client.post(reverse("trips:create"), self.trip_data)
+        trip = Trip.objects.get()
+        result = discover(trip, SearchCriteria(trip.destination, trip.start_date, trip.end_date, 5))
+        sizes = [len(call.args[1]["results"]) for call in structured.call_args_list]
+        self.assertEqual(sizes, [4, 1])
+        self.assertEqual(result.stats["unique_listings"], 5)
+        self.assertEqual(search.call_count, 2)
+
+    @patch("providers.address.fetch_json")
+    def test_photon_checks_city_street_and_exact_building(self, fetch):
+        from providers.address import photon_address
+
+        def feature(number, longitude):
+            return {"properties": {"countrycode": "BY", "street": "вуліца Махновіча", "housenumber": number, "city": "Брэст"},
+                    "geometry": {"type": "Point", "coordinates": [longitude, 52.09]}}
+
+        fetch.return_value = {"features": [feature("116", 23.68), feature("118", 23.7)]}
+        self.assertEqual(photon_address("улица Махновича 118", "Брест"), (52.09, 23.7))
+        self.assertEqual(photon_address("улица Махновича 118", "Брест"), (52.09, 23.7))
+        self.assertEqual(fetch.call_count, 1)

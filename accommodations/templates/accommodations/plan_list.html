@@ -1,0 +1,23 @@
+{% for index, plan, labels in plans %}
+    <section>
+        <h3>{% if labels %}{{ labels|join:" · " }}{% else %}Вариант {{ forloop.counter }}{% endif %}</h3>
+        <p>{{ plan.total }} BYN{% if plan.estimated_price %}, предварительная стоимость{% endif %}
+            {% if plan.items|length > 1 %}· до {{ plan.diameter_m }} м по прямой{% endif %}</p>
+        {% if not plan.verified_availability %}<p>Доступность требует проверки у источника.</p>{% endif %}
+        <ul>
+            {% for item in plan.items %}
+                <li><a href="{{ item.source_url }}" rel="noreferrer">{{ item.title }}</a>
+                    · {{ item.address|default:"адрес не указан" }} · {{ item.guests }} из {{ item.capacity }} чел.
+                    · {{ item.cost }} BYN · {{ item.source }} · <time datetime="{{ item.fetched_at }}">{{ item.fetched_at }}</time>
+                    {% if item.availability == "unknown" %}· доступность на даты неизвестна{% endif %}
+                </li>
+            {% endfor %}
+        </ul>
+        {% if can_save %}
+            <form method="post" action="{% url 'accommodations:save' trip.pk run.pk index %}">
+                {% csrf_token %}
+                <button type="submit">Сохранить этот план</button>
+            </form>
+        {% endif %}
+    </section>
+{% endfor %}

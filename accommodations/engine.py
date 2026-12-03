@@ -65,6 +65,7 @@ def select_plans(
         if (
             duplicate or listing.city.casefold() != criteria.city.casefold()
             or listing.currency != "BYN" or not listing.capacity
+            or listing.price_unit not in (PriceUnit.NIGHT, PriceUnit.STAY)
             or (housing_types and listing.type not in housing_types)
         ):
             continue

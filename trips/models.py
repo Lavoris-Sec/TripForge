@@ -124,6 +124,7 @@ class PipelineRun(models.Model):
     stages = models.JSONField(default=list, blank=True)
     budget = models.JSONField(default=dict, blank=True)
     intelligence = models.JSONField(default=list, blank=True)
+    search_stats = models.JSONField(default=dict, blank=True)
     housing_search = models.ForeignKey(
         "accommodations.SearchRun", on_delete=models.SET_NULL, null=True, blank=True,
     )
@@ -140,3 +141,12 @@ class SearchCounter(models.Model):
 
     key = models.CharField(max_length=32, primary_key=True)
     used = models.PositiveIntegerField(default=0)
+
+
+class SearchResponse(models.Model):
+    """A short-lived Tavily response or a lease for an identical in-flight request."""
+
+    key = models.CharField(max_length=64, primary_key=True)
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE)
+    expires_at = models.DateTimeField(db_index=True)
+    hits = models.JSONField(null=True)

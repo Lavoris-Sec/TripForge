@@ -73,9 +73,5 @@
     </ul>
     {% if offers.has_previous %}<a href="?page={{ offers.previous_page_number }}">Назад</a>{% endif %}
     {% if offers.has_next %}<a href="?page={{ offers.next_page_number }}">Далее</a>{% endif %}
-    <h2>Ручной поиск</h2>
-    <p>{{ query }}</p>
-    <p><a href="{{ google_url }}" rel="noreferrer">Google Search</a>
-        · <a href="https://www.google.com/ai" rel="noreferrer">Google AI Mode</a></p>
 </section>
 {% endblock %}

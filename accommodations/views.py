@@ -14,7 +14,7 @@ from providers.contracts import Diagnostic, SearchResult
 from providers.geonames import housing_references
 from providers.heigit import RoutingUnavailable, geocode, walking_diameter
 from providers.overpass import OpenStreetMapHousing
-from providers.search import ProviderUnavailable, build_search_query
+from providers.search import ProviderUnavailable
 from trips.models import TripRole
 from trips.services import trip_membership
 
@@ -32,13 +32,11 @@ def housing(request, trip_id):
     membership = trip_membership(request.user, trip_id)
     trip = membership.trip
     plan = AccommodationPlan.objects.filter(trip=trip).select_related("run").first()
-    criteria = SearchCriteria(trip.destination, trip.start_date, trip.end_date, trip.planned_guests)
-    query, google_url = build_search_query(criteria)
     offers = Paginator(trip.source_listings.order_by("-fetched_at", "pk"), 25).get_page(request.GET.get("page"))
     stale = plan is not None and plan.run.criteria != services.criteria_snapshot(trip)
     return render(request, "accommodations/housing.html", {
         "trip": trip, "organizer": membership.role == TripRole.ORGANIZER,
-        "offers": offers, "search_form": HousingSearchForm(), "query": query, "google_url": google_url,
+        "offers": offers, "search_form": HousingSearchForm(),
         "plan": plan, "stale_plan": stale,
         "can_walk": plan is not None and not plan.demo and not stale and bool(services.walking_points(plan)),
         "last_run": trip.housing_searches.order_by("-pk").first(),
@@ -170,8 +168,11 @@ def results(request, trip_id, run_id):
         (index, plan, [RECOMMENDATIONS[label] for label in plan["labels"]])
         for index, plan in enumerate(run.plans)
     ]
+    confirmed = [entry for entry in plans if entry[1]["verified_availability"] and not entry[1]["estimated_price"]]
     return render(request, "accommodations/results.html", {
-        "trip": membership.trip, "run": run, "plans": plans, "stale": stale,
+        "trip": membership.trip, "run": run, "confirmed_plans": confirmed,
+        "preliminary_plans": [entry for entry in plans if entry not in confirmed], "stale": stale,
+        "pipeline_run": membership.trip.pipeline_runs.filter(housing_search=run).first(),
         "can_save": membership.role == TripRole.ORGANIZER and not stale,
     })
 

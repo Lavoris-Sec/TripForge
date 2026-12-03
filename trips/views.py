@@ -113,7 +113,7 @@ def pipeline_status(request, pk):
 @require_POST
 def generate_trip(request, pk):
     try:
-        pipeline.generate(request.user, pk)
+        pipeline.generate(request.user, pk, continuation=request.POST.get("continue_search") == "1")
     except ValueError as error:
         messages.warning(request, str(error))
     return redirect("trips:detail", pk=pk)

@@ -1,5 +1,12 @@
 # Источники Search Lab
 
+## Уточнение карточек и координат
+
+- Tavily Search Basic и Advanced расходуют соответственно 1 и 2 кредита. Официальный Extract возвращает Markdown или очищенный текст. Для Basic стоимость составляет 1 кредит за 5 успешных извлечений, для Advanced — 2. TripForge использует Basic Extract и запрашивает до 5 известных публичных URL за вызов. Поле `usage.credits` может быть равно 0, пока у поставщика не накопилось 5 успешных извлечений. [Search](https://docs.tavily.com/documentation/api-reference/endpoint/search) · [Extract](https://docs.tavily.com/documentation/api-reference/endpoint/extract)
+- Если Tavily передал явный блок JSON-LD, приложение читает тип объекта, улицу, вместимость и координаты из его метаданных. Extract не гарантирует выдачу исходного HTML и JSON-LD. Неизвестные данные остаются пустыми.
+- Photon — резерв по точному адресу. Публичный экземпляр komoot допускает небольшое число запросов. Приложение сверяет город, улицу, номер дома и страну. Данные основаны на OpenStreetMap. Публичный Nominatim для этого резерва не подключён. [Условия использования Photon](https://github.com/komoot/photon#demo-server) · [Политика публичного Nominatim](https://operations.osmfoundation.org/policies/nominatim/)
+- Для предварительной оценки ставки в RUB применяется текущий опубликованный курс НБРБ. Цена источника и пересчёт показываются отдельно. [Официальный ответ НБРБ](https://api.nbrb.by/exrates/rates/RUB?parammode=2)
+
 ## TripForge Intelligence на 03.12.2026
 
 | Провайдер | Использование |

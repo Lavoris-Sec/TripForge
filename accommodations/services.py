@@ -85,6 +85,7 @@ def _plan_data(plan):
         "items": [
             {
                 "title": item.title, "source_url": item.source_url, "source": item.source,
+                "address": item.address, "availability": item.availability,
                 "capacity": item.capacity, "guests": guests, "cost": str(cost),
                 "price": str(item.price), "price_unit": item.price_unit,
                 "fees": str(item.fees) if item.fees is not None else None,
@@ -114,6 +115,9 @@ def run_search(user, trip_id, *, demo, source_result=None, expected_criteria=Non
         queryset = queryset.exclude(provenance=Provenance.DEMO).filter(
             ~Q(source="tavily") | Q(fetched_at__gte=timezone.now() - timedelta(minutes=15)),
         )
+        if source_result and any(item.source == "Tavily" for item in source_result.diagnostics):
+            urls = [item.source_url for item in source_result.records if item.source == "tavily"]
+            queryset = queryset.filter(~Q(source="tavily") | Q(source_url__in=urls))
     listings = list(queryset.order_by("pk")[:MAX_INPUT_ROWS + 1])
     preferences = Preference.objects.filter(
         membership__trip=trip, membership__status=MemberStatus.ACTIVE,

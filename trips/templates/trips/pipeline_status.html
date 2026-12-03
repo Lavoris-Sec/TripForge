@@ -7,6 +7,17 @@
         {% if pipeline_run.housing_search_id %}
             <p><a href="{% url 'accommodations:results' trip.pk pipeline_run.housing_search_id %}">Предложения и источники жилья</a></p>
         {% endif %}
+        {% if pipeline_run.search_stats %}
+            {% with stats=pipeline_run.search_stats %}
+                <p>Поисковых запросов {{ stats.search_requests }}, запросов Extract {{ stats.extract_requests }}.
+                    Кредитов по ответам Tavily {{ stats.reported }}, зарезервировано {{ stats.reserved }}.
+                    {% if stats.unreported_requests %}Без данных о расходе {{ stats.unreported_requests }}.{% endif %}
+                    Повторно использовано ответов {{ stats.reused }}.
+                </p>
+                <p>Уникальных объявлений {{ stats.unique_listings }}. С ценой {{ stats.priced }},
+                    с вместимостью {{ stats.capacity_known }}, с координатами {{ stats.located }}.</p>
+            {% endwith %}
+        {% endif %}
         {% if pipeline_run.budget %}
             <p>Известная часть бюджета: {{ pipeline_run.budget.known_total }} из {{ pipeline_run.budget.group }} BYN.
                 Посещения с неизвестной ценой: {{ pipeline_run.budget.unknown_activities }}.
