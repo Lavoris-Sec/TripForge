@@ -90,6 +90,17 @@ class EngineTests(UnitTest):
 
 
 class GeocodingTests(UnitTest):
+    @override_settings(HEIGIT_API_KEY="test-value")
+    def test_address_lookup_rejects_a_city_centre(self):
+        payload = {"features": [{
+            "geometry": {"type": "Point", "coordinates": [27.562, 53.902]},
+            "properties": {"country_a": "BLR", "layer": "locality", "label": "Минск"},
+        }]}
+        with patch("providers.heigit._request_data", return_value=payload) as fetch:
+            with self.assertRaisesRegex(RoutingUnavailable, "точный адрес"):
+                geocode("Минск, проспект Независимости 116", address_only=True)
+        self.assertEqual(fetch.call_args.kwargs["query"]["layers"], "address")
+
     @override_settings(HEIGIT_API_KEY="")
     def test_missing_key_fails_before_network(self):
         with patch("providers.heigit.fetch_json") as fetch:

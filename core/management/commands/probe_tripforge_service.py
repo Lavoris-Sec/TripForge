@@ -11,6 +11,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from providers.contracts import SearchCriteria
+from providers.geonames import housing_references
 from providers.heigit import RoutingUnavailable, directions, geocode, walking_diameter
 from providers.overpass import OpenStreetMapHousing, nearby_sights
 
@@ -40,12 +41,14 @@ class Command(BaseCommand):
                 self.stdout.write(f"Overpass: подтверждён ответ, мест {len(records)}.")
             elif service == "heigit":
                 city = geocode("Минск", city_only=True)
-                library = geocode("Минск, проспект Независимости 116")
-                points = [(item["longitude"], item["latitude"]) for item in (city, library)]
+                reference = housing_references("Минск")[-1]
+                points = [(city["longitude"], city["latitude"]), (reference.longitude, reference.latitude)]
                 directions("driving-car", points)
                 directions("foot-walking", points)
                 walking_diameter(points)
-                self.stdout.write("HeiGIT: получены координаты города и адреса, два маршрута и пешеходная матрица.")
+                self.stdout.write("HeiGIT: получены координаты города, два маршрута и пешеходная матрица.")
+                geocode("Минск, проспект Независимости 116", address_only=True)
+                self.stdout.write("HeiGIT: получены координаты точного адреса.")
             elif not settings.TELEGRAM_BOT_TOKEN:
                 raise CommandError("Telegram отключён. Токен отсутствует.")
             else:

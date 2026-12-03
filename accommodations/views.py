@@ -225,7 +225,7 @@ class CoordinatesView(LoginRequiredMixin, FormView):
             messages.error(request, "Для геокодирования нужен адрес реального предложения.")
             return redirect("accommodations:coordinates", trip_id=self.trip.pk, listing_id=self.listing.pk)
         try:
-            suggestion = geocode(f"{self.listing.city}, {self.listing.address}")
+            suggestion = geocode(f"{self.listing.city}, {self.listing.address}", address_only=True)
         except RoutingUnavailable as error:
             messages.warning(request, str(error))
             return redirect("accommodations:coordinates", trip_id=self.trip.pk, listing_id=self.listing.pk)

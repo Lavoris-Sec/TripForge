@@ -45,10 +45,10 @@ def validate_coordinate(coordinate):
     return lon, lat
 
 
-def geocode(text, *, city_only=False):
+def geocode(text, *, city_only=False, address_only=False):
     normalized = " ".join(text.split())
     digest = hashlib.sha256(normalized.casefold().encode("utf-8")).hexdigest()
-    key = f"heigit:geocode:by:{city_only}:{digest}"
+    key = f"heigit:geocode:by:{city_only}:{address_only}:{digest}"
     if not settings.HEIGIT_API_KEY:
         raise RoutingUnavailable("Геокодирование отключено. Ключ HeiGIT не настроен.")
     cached = cache.get(key)
@@ -57,17 +57,22 @@ def geocode(text, *, city_only=False):
     query = {"text": normalized, "boundary.country": "BY", "size": 1}
     if city_only:
         query["layers"] = "locality,localadmin"
+    elif address_only:
+        query["layers"] = "address"
     data = _request_data("/pelias/v1/search", query=query)
     try:
         feature = data["features"][0]
-        if feature["geometry"]["type"] != "Point" or feature["properties"]["country_a"] != "BLR":
+        properties = feature["properties"]
+        if feature["geometry"]["type"] != "Point" or properties["country_a"] != "BLR":
+            raise ValueError
+        if address_only and properties.get("layer") != "address":
             raise ValueError
         lon, lat = validate_coordinate(feature["geometry"]["coordinates"])
-        label = feature["properties"]["label"]
+        label = properties["label"]
         if not isinstance(label, str):
             raise ValueError
         if city_only:
-            found_name = feature["properties"]["name"]
+            found_name = properties["name"]
             if not isinstance(found_name, str):
                 raise ValueError
             expected = city_point(normalized)
@@ -75,6 +80,8 @@ def geocode(text, *, city_only=False):
                 raise ValueError
         match = {"longitude": round(lon, 6), "latitude": round(lat, 6), "label": label[:200]}
     except (IndexError, KeyError, TypeError, ValueError):
+        if address_only:
+            raise RoutingUnavailable("HeiGIT не нашёл точный адрес. Проверьте адрес или укажите координаты на карте.") from None
         raise RoutingUnavailable("Геосервис не вернул подходящего адреса в Беларуси.") from None
     cache.set(key, match, timeout=600)
     return match
@@ -87,6 +94,8 @@ def directions(profile, points):
         coordinates = [validate_coordinate(point) for point in points]
     except (TypeError, ValueError):
         raise RoutingUnavailable("Проверьте координаты маршрута.") from None
+    if len(set(coordinates)) < 2:
+        raise RoutingUnavailable("Для маршрута нужны разные точки.")
     data = _request_data(f"/openrouteservice/v2/directions/{profile}/geojson", payload={"coordinates": coordinates})
     try:
         feature = data["features"][0]
