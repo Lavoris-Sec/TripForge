@@ -66,6 +66,10 @@ class TripForm(forms.ModelForm):
         return destination
 
 
+class TripDescriptionForm(forms.Form):
+    description = forms.CharField(label="Описание поездки", max_length=2000, widget=forms.Textarea(attrs={"rows": 6}))
+
+
 class PreferenceForm(forms.ModelForm):
     housing_types = forms.MultipleChoiceField(
         label="Предпочтительные виды жилья", choices=HOUSING_CHOICES,

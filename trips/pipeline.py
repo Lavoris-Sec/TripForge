@@ -12,7 +12,7 @@ from accommodations import services as housing
 from accommodations.models import AccommodationPlan
 from collaboration.services import notify_trip
 from itineraries import services as routing
-from itineraries.models import ItineraryDay, ItineraryStop, Journey, Place
+from itineraries.models import Deal, ItineraryDay, ItineraryStop, Journey, Place
 from itineraries.scheduling import propose_stops
 from providers.cities import city_point
 from providers.contracts import Diagnostic, SearchCriteria, SearchResult
@@ -20,6 +20,7 @@ from providers.geonames import housing_references, place_references
 from providers.heigit import RoutingUnavailable, directions, geocode
 from providers.overpass import trip_discovery
 
+from . import intelligence
 from .models import MemberStatus, PipelineRun, Preference
 from .services import lock_trip_for
 
@@ -41,7 +42,7 @@ def _finish(run, status):
     run.finished_at = timezone.now()
     PipelineRun.objects.filter(pk=run.pk, status=PipelineRun.Status.RUNNING).update(
         status=status, finished_at=run.finished_at, stages=run.stages,
-        housing_search=run.housing_search, budget=run.budget,
+        housing_search=run.housing_search, budget=run.budget, intelligence=run.intelligence,
     )
 
 
@@ -95,12 +96,15 @@ def _geocode_housing(run, result):
     return replace(result, records=tuple(records))
 
 
-def _discover(run, criteria, coordinates, interests):
+def _discover(run, trip, criteria, coordinates, interests):
+    web = intelligence.discover(trip, criteria)
     try:
         result, sights = trip_discovery(criteria, coordinates, interests)
     except RoutingUnavailable as error:
         result = SearchResult(diagnostics=(Diagnostic("osm", "unavailable", str(error)),), complete=False)
         sights = []
+    result = replace(result, records=(*web.housing.records, *result.records),
+                     diagnostics=(*web.housing.diagnostics, *result.diagnostics))
     for diagnostic in result.diagnostics:
         _step(run, "Поиск жилья", "ok" if diagnostic.code == "ok" else "warning",
               diagnostic.message, diagnostic.source)
@@ -121,8 +125,9 @@ def _discover(run, criteria, coordinates, interests):
         _step(run, "Поиск мест", "warning", detail, "GeoNames")
     else:
         _step(run, "Поиск мест", "ok", f"Мест: {len(sights)}.", "OpenStreetMap")
-    _step(run, "Скидки", "warning", "Автоматический источник скидок пока недоступен.")
-    return _geocode_housing(run, result), sights
+    _step(run, "Скидки", "ok" if web.deals else "warning",
+          f"Акций со сроком окончания не раньше даты выезда: {len(web.deals)}.", "Tavily")
+    return _geocode_housing(run, result), [*sights, *web.places], web
 
 
 def _route(run, trip, journey, coordinates):
@@ -177,7 +182,7 @@ def _schedule(trip, sights, interests, housing_total):
 
 
 @transaction.atomic
-def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests):
+def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web):
     trip = lock_trip_for(user, run.trip_id, organizer=True).trip
     journey = Journey.objects.filter(trip=trip).first()
     run.refresh_from_db()
@@ -196,6 +201,9 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result,
     if coordinates or route is not None:
         journey.save()
 
+    run.intelligence = list(web.cards)
+    for deal in web.deals:
+        Deal.objects.get_or_create(trip=trip, source_url=deal["source_url"], defaults=deal)
     run.housing_search = housing.run_search(user, trip.pk, demo=False, source_result=result)
     plan = AccommodationPlan.objects.filter(trip=trip).select_related("run").first()
     if plan is not None and (plan.demo or plan.run.criteria != housing.criteria_snapshot(trip)):
@@ -257,9 +265,9 @@ def generate(user, trip_id):
     journey = old_journey or Journey(trip=trip)
     try:
         coordinates = _locate(run, trip, journey)
-        result, sights = _discover(run, criteria, coordinates.get("destination"), interests)
+        result, sights, web = _discover(run, trip, criteria, coordinates.get("destination"), interests)
         route = _route(run, trip, journey, coordinates)
-        _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests)
+        _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web)
     except Exception:
         run.refresh_from_db()
         if run.status == PipelineRun.Status.RUNNING:

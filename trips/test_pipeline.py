@@ -14,7 +14,7 @@ from providers.heigit import RoutingUnavailable
 from .models import PipelineRun, Trip, TripMember
 
 
-@override_settings(SECURE_SSL_REDIRECT=False, TRIPFORGE_OVERPASS_ENABLED=True)
+@override_settings(SECURE_SSL_REDIRECT=False, TRIPFORGE_OVERPASS_ENABLED=True, TRIPFORGE_INTELLIGENCE_ENABLED=False)
 class PipelineTests(TestCase):
     def setUp(self):
         self.owner = get_user_model().objects.create_user(username="owner")

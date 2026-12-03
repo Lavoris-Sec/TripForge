@@ -68,7 +68,7 @@ def _number(
     return value
 
 
-def _record(row: dict, provenance: Provenance, imported_at: datetime) -> Listing:
+def normalize_listing(row: dict, provenance: Provenance, imported_at: datetime) -> Listing:
     latitude = _number(row, "latitude", -90, 90, places=6)
     longitude = _number(row, "longitude", -180, 180, places=6)
     if (latitude is None) != (longitude is None):
@@ -150,7 +150,7 @@ def parse_listings(data: bytes, suffix: str, *, demo: bool = False) -> SearchRes
         try:
             if not isinstance(row, dict) or None in row:
                 raise ValueError("Ожидается запись с именованными полями.")
-            numbered_records.append((row_number, _record(row, provenance, imported_at)))
+            numbered_records.append((row_number, normalize_listing(row, provenance, imported_at)))
         except ValueError as error:
             diagnostics.append(Diagnostic(provenance, "invalid", str(error), row_number))
 

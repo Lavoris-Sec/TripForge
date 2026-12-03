@@ -17,6 +17,7 @@ def load_local_settings(path):
     for key, value in values.items():
         if value is not None and (
             key.startswith(("TRIPFORGE_", "DJANGO_", "POSTGRES_"))
-            or key in {"HEIGIT_API_KEY", "TELEGRAM_BOT_TOKEN", "BRAVE_SEARCH_API_KEY"}
+            or key in {"HEIGIT_API_KEY", "TELEGRAM_BOT_TOKEN", "BRAVE_SEARCH_API_KEY",
+                       "TAVILY_API_KEY", "GEMINI_API_KEY", "GEMINI_MODEL"}
         ):
             os.environ.setdefault(key, value)

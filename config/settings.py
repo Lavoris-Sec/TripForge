@@ -54,6 +54,24 @@ TRIPFORGE_OVERPASS_ENABLED = os.environ.get('TRIPFORGE_OVERPASS_ENABLED') == '1'
 TRIPFORGE_OVERPASS_INSTANCE = os.environ.get('TRIPFORGE_OVERPASS_INSTANCE') or 'private-coffee'
 TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
 BRAVE_SEARCH_API_KEY = os.environ.get('BRAVE_SEARCH_API_KEY', '').strip()
+TAVILY_API_KEY = os.environ.get('TAVILY_API_KEY', '').strip()
+GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '').strip()
+GEMINI_MODEL = os.environ.get('GEMINI_MODEL', '').strip() or 'gemini-3.1-flash-lite'
+TRIPFORGE_INTELLIGENCE_ENABLED = os.environ.get('TRIPFORGE_INTELLIGENCE_ENABLED') == '1'
+
+
+def bounded_setting(name, default, ceiling):
+    try:
+        value = int(os.environ.get(name) or default)
+    except ValueError:
+        value = -1
+    if not 0 <= value <= ceiling:
+        raise ImproperlyConfigured(f'{name} must be an integer from 0 to {ceiling}.')
+    return value
+
+
+TRIPFORGE_SEARCH_MONTHLY_LIMIT = bounded_setting('TRIPFORGE_SEARCH_MONTHLY_LIMIT', 900, 1000)
+TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP = bounded_setting('TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP', 3, 10)
 
 try:
     TRIPFORGE_MAX_LODGINGS = int(os.environ.get('TRIPFORGE_MAX_LODGINGS') or '3')

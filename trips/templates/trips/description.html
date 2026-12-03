@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Описание поездки — TripForge{% endblock %}
+{% block content %}
+<section class="panel form-panel">
+    <h1>Описать самостоятельно</h1>
+    <p>Укажите города, даты с годом, число гостей, бюджет и пожелания. Текст отправляется в Gemini.
+       Введите только сведения о поездке, без имён, телефонов и других персональных данных.</p>
+    <form method="post" data-pending>
+        {% csrf_token %}
+        {{ form.as_div }}
+        <p><button type="submit">Заполнить форму по описанию</button></p>
+    </form>
+    <p><a href="{% url 'trips:create' %}">Заполнить форму вручную</a></p>
+</section>
+{% endblock %}

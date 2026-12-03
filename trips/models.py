@@ -123,6 +123,7 @@ class PipelineRun(models.Model):
     finished_at = models.DateTimeField(null=True, blank=True)
     stages = models.JSONField(default=list, blank=True)
     budget = models.JSONField(default=dict, blank=True)
+    intelligence = models.JSONField(default=list, blank=True)
     housing_search = models.ForeignKey(
         "accommodations.SearchRun", on_delete=models.SET_NULL, null=True, blank=True,
     )
@@ -132,3 +133,10 @@ class PipelineRun(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["trip"], condition=Q(status="running"), name="pipeline_one_running"),
         ]
+
+
+class SearchCounter(models.Model):
+    """Reserve Tavily credits across workers before issuing a Search request."""
+
+    key = models.CharField(max_length=32, primary_key=True)
+    used = models.PositiveIntegerField(default=0)

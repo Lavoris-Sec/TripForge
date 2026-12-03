@@ -1,13 +1,16 @@
 """Persistence for normalized imports and reproducible search snapshots."""
 
 from dataclasses import asdict
+from datetime import timedelta
 from decimal import Decimal
 from math import ceil
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 
 from collaboration.services import notify_trip
 from itineraries.models import Journey
@@ -108,7 +111,9 @@ def run_search(user, trip_id, *, demo, source_result=None, expected_criteria=Non
     if demo:
         queryset = queryset.filter(provenance=Provenance.DEMO)
     else:
-        queryset = queryset.exclude(provenance=Provenance.DEMO)
+        queryset = queryset.exclude(provenance=Provenance.DEMO).filter(
+            ~Q(source="tavily") | Q(fetched_at__gte=timezone.now() - timedelta(minutes=15)),
+        )
     listings = list(queryset.order_by("pk")[:MAX_INPUT_ROWS + 1])
     preferences = Preference.objects.filter(
         membership__trip=trip, membership__status=MemberStatus.ACTIVE,

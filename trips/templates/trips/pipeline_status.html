@@ -20,5 +20,28 @@
                 </li>
             {% endfor %}
         </ol>
+        {% if pipeline_run.intelligence %}
+            <details>
+                <summary>Ссылки, найденные Tavily</summary>
+                <ul>
+                    {% for card in pipeline_run.intelligence %}
+                        <li>
+                            <a href="{{ card.url }}" rel="noreferrer">{{ card.title }}</a> · {{ card.source }}
+                            <small> · {% if card.kind == "housing" %}жильё{% elif card.kind == "place" %}место{% elif card.kind == "deal" %}акция{% else %}справочная ссылка{% endif %} · данные получены {{ card.fetched_at }}</small>
+                            {% if card.published %}<small> · опубликовано {{ card.published }}</small>{% endif %}
+                            {% if card.address %}<span> · {{ card.address }}</span>{% endif %}
+                            {% if card.price != None %}<span> · в источнике {{ card.price }} {{ card.currency }}{% if card.unit == "night" %} за ночь{% elif card.unit == "stay" %} за проживание{% endif %}</span>{% endif %}
+                            {% if card.capacity %}<span> · вместимость {{ card.capacity }}</span>{% endif %}
+                            {% if card.fees %}<span> · сборы {{ card.fees }} {{ card.currency }}</span>{% endif %}
+                            {% if card.valid_until %}<span> · срок акции до {{ card.valid_until }}</span>{% endif %}
+                            {% if card.kind == "housing" %}
+                                <small> · цена ориентировочная{% if card.availability == "available" %} · источник указывает доступность на даты поездки{% elif card.availability == "unavailable" %} · источник указывает недоступность{% else %} · доступность требует проверки{% endif %}</small>
+                            {% endif %}
+                            {% if card.evidence %}<blockquote>{{ card.evidence }}</blockquote>{% endif %}
+                        </li>
+                    {% endfor %}
+                </ul>
+            </details>
+        {% endif %}
     </section>
 {% endif %}

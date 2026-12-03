@@ -16,9 +16,9 @@ class ProviderResponseError(Exception):
         super().__init__(f"HTTP {status}" if status is not None else "Provider unavailable")
 
 
-def fetch_json(method, url, *, timeout, params=None, headers=None, form=None, payload=None):
+def fetch_json(method, url, *, timeout, params=None, headers=None, form=None, payload=None, retries=1):
     try:
-        transport = httpx.HTTPTransport(retries=1)
+        transport = httpx.HTTPTransport(retries=retries)
         with httpx.Client(transport=transport, timeout=timeout, follow_redirects=False) as client:
             with client.stream(method, url, params=params, headers=headers, data=form, json=payload) as response:
                 response.raise_for_status()

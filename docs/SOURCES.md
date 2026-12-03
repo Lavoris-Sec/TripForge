@@ -1,5 +1,14 @@
 # Источники Search Lab
 
+## TripForge Intelligence на 03.12.2026
+
+| Провайдер | Использование |
+| --- | --- |
+| Tavily Researcher | Официальный Search Basic, один кредит на запрос при бесплатной квоте в 1 000 кредитов. Основной запрос работает по всему вебу, дополнительные запросы уточняют тематику и домены. Из ответов используются заголовки, ссылки, время получения, дата публикации при наличии и ограниченные доказательные фрагменты. [Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search) · [Тарифы](https://www.tavily.com/pricing) · [Условия хранения](https://help.tavily.com/articles/1612400809-storing-caching-retaining-output) |
+| Gemini Developer API | Для `gemini-3.1-flash-lite` подтверждены бесплатные текстовые запросы, Structured Outputs и успешный живой вызов. В документации также заявлены бесплатный текстовый режим и Structured Outputs для `gemini-3.5-flash-lite`. В TripForge настроена проверенная модель 3.1. Поисковые инструменты Gemini не включены. [Поддержка 3.1](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite) · [Поддержка 3.5](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite) · [Тарифы](https://ai.google.dev/gemini-api/docs/pricing) |
+
+Tavily допускает хранение и кеширование выдачи с соблюдением прав первоисточника. TripForge кеширует ограниченные результаты на десять минут в пределах одной поездки. Данные страницы поступают только через видимые поля Search API. Для отображения сохраняются ссылки, извлечённые поля и короткие фрагменты. Поисковый сниппет может быть старше времени запроса. Для Gemini Free Tier Google предусматривает использование данных для улучшения сервиса. [Данные и условия Tavily](https://help.tavily.com/articles/4716869118-attribution-third-party-content-rights) · [Условия Gemini](https://ai.google.dev/gemini-api/terms)
+
 Проверка официальных страниц выполнена 3 декабря 2026 года. Таблица отражает поля, которые можно встретить в пользовательском интерфейсе. Доступность полей через API проверяется отдельно.
 
 | Источник и официальные страницы | Поля для ручной проверки | Статус автоматического доступа и лимиты |

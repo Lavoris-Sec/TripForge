@@ -11,9 +11,10 @@ from django.views.generic import FormView, ListView, TemplateView
 from django.views.generic.edit import DeleteView, UpdateView
 
 from collaboration.services import notify_trip
+from providers.gemini import GeminiUnavailable
 
-from . import pipeline, services
-from .forms import PreferenceForm, TripForm
+from . import intelligence, pipeline, services
+from .forms import PreferenceForm, TripDescriptionForm, TripForm
 from .models import MemberStatus, Preference, TripRole
 
 
@@ -34,6 +35,22 @@ class TripCreateView(LoginRequiredMixin, FormView):
         if self.request.POST.get("generate") == "1":
             pipeline.generate(self.request.user, trip.pk)
         return redirect("trips:detail", pk=trip.pk)
+
+
+@method_decorator(never_cache, name="dispatch")
+class TripDescriptionView(LoginRequiredMixin, FormView):
+    template_name = "trips/description.html"
+    form_class = TripDescriptionForm
+
+    def form_valid(self, form):
+        try:
+            initial = intelligence.describe(self.request.user, form.cleaned_data["description"], TripForm())
+        except GeminiUnavailable as error:
+            form.add_error(None, str(error))
+            return self.form_invalid(form)
+        return render(self.request, "trips/form.html", {
+            "form": TripForm(initial={"max_distance_m": None, **initial}), "from_description": True,
+        })
 
 
 class OrganizerTripMixin:
