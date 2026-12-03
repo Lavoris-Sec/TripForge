@@ -60,6 +60,26 @@ def _availability(listing: Listing, criteria: SearchCriteria) -> Availability:
     return Availability.UNKNOWN
 
 
+def stay_cost(listing, nights, guests=1):
+    period = nights if listing.price_unit == PriceUnit.NIGHT else 1
+    extra = max(0, guests - listing.included_guests) if listing.included_guests else 0
+    return period * (listing.price + extra * (listing.extra_guest_price or Decimal(0))) + (listing.fees or Decimal(0))
+
+
+def allocate(records, guests, nights, *, balanced=False):
+    """Assign one guest per unit, then choose the next seat by price or occupancy."""
+    assigned = [1] * len(records)
+    for _ in range(guests - len(records)):
+        def rank(index):
+            listing, count = records[index], assigned[index]
+            marginal = stay_cost(listing, nights, count + 1) - stay_cost(listing, nights, count)
+            return (count, marginal) if balanced else (marginal, count)
+
+        free = (index for index, listing in enumerate(records) if assigned[index] < listing.capacity)
+        assigned[min(free, key=rank)] += 1
+    return tuple(assigned), tuple(stay_cost(item, nights, count) for item, count in zip(records, assigned, strict=True))
+
+
 def select_plans(
     listings: list[Listing], criteria: SearchCriteria, *, budget: Decimal,
     radius_m: int, housing_types: tuple[str, ...] = (), preferences: tuple[str, ...] = (),
@@ -82,8 +102,7 @@ def select_plans(
         ):
             continue
         availability = _availability(listing, criteria)
-        base = listing.price * (nights if listing.price_unit == PriceUnit.NIGHT else 1)
-        cost = base + (listing.fees or Decimal(0))
+        cost = stay_cost(listing, nights)
         if availability != Availability.UNAVAILABLE and cost <= budget:
             candidates.append((cost, listing, availability))
     candidates.sort(key=lambda item: (item[0], item[1].source, item[1].source_url))
@@ -113,18 +132,16 @@ def select_plans(
             # Every unit must contribute an essential seat; supersets add no required capacity.
             if capacity - min(listing.capacity for listing in records) >= criteria.guests:
                 return
-            left = criteria.guests
-            assigned = []
-            for listing in records:
-                guests = min(left, listing.capacity)
-                assigned.append(guests)
-                left -= guests
-            plans.append(Plan(
-                records, tuple(assigned), tuple(item[0] for item in selected), total, diameter,
-                all(item[2] == Availability.AVAILABLE for item in selected),
-                any(listing.price_from or listing.fees is None for listing in records),
-                sum(preferences.count(listing.type) for listing in records),
-            ))
+            for assigned, costs in dict.fromkeys(allocate(records, criteria.guests, nights, balanced=balanced)
+                                                 for balanced in (False, True)):
+                final = sum(costs)
+                if final <= budget:
+                    plans.append(Plan(
+                        records, assigned, costs, final, diameter,
+                        all(item[2] == Availability.AVAILABLE for item in selected),
+                        any(listing.price_from or listing.fees is None for listing in records),
+                        sum(preferences.count(listing.type) for listing in records),
+                    ))
             return
 
         slots = max_objects - len(indices)
@@ -162,7 +179,8 @@ def select_plans(
         return score, -plan.preference_hits, economy(plan)
 
     def comfort(plan):
-        return len(plan.listings), -plan.preference_hits, plan.diameter_m, plan.total
+        spread = max(plan.assigned) - min(plan.assigned)
+        return len(plan.listings), spread, -plan.preference_hits, plan.diameter_m, plan.total
 
     plans.sort(key=economy)
     recommendations = (

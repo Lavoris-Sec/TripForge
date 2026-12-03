@@ -1,5 +1,11 @@
 # Источники Search Lab
 
+## Права на данные Housing Index
+
+Tavily описывает условия хранения ответа и извлечённых фактов. Право на материалы самих площадок определяется их условиями. Долговременное хранение для коммерческого домена требуется явно разрешить в `TRIPFORGE_HOUSING_INDEX_DOMAINS`. В индекс записываются только нормализованные характеристики с URL и временем наблюдения. [Хранение данных Tavily](https://help.tavily.com/articles/1612400809-storing-caching-retaining-output) · [Права на материалы третьих лиц](https://help.tavily.com/articles/4716869118-attribution-third-party-content-rights)
+
+Координаты из Photon и языковые теги OpenStreetMap используются с атрибуцией ODbL. Сопоставление опирается на совпадение города, дома и корпуса, а языковые варианты берутся из тегов одной улицы. Для пакетной проверки названий выбран европейский Overpass dresel.systems. Публичный Photon обрабатывает запрос с координатами для ограничения области поиска. При отдельной проверке параметры `lang=ru` и `lang=be` дали HTTP 400. [Photon API](https://github.com/komoot/photon/blob/master/docs/api-v1.md) · [Публичные экземпляры Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API#Instances_with_data_only_for_a_specific_region) · [Лицензия OpenStreetMap](https://www.openstreetmap.org/copyright)
+
 ## Уточнение географии и доступности Gemini
 
 - Tavily Search принимает `country=belarus` как подсказку ранжированию. Координаты центра и радиус для поиска карточек в этом контракте отсутствуют. TripForge добавляет в текст запроса улицу и известный район, затем отдельно проверяет расстояния между домами. Поиск остаётся открытым для других доменов. [Параметры Tavily Search](https://docs.tavily.com/documentation/api-reference/endpoint/search)

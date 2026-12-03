@@ -4,13 +4,17 @@
             <h3><a href="{{ card.url }}" rel="noreferrer">{{ card.title }}</a></h3>
             <p>{{ card.source }} · {{ card.address|default:"адрес неизвестен" }}
                 · <time datetime="{{ card.fetched_at }}">{{ card.fetched_at }}</time>
+                {% if card.reused %}· из предыдущего подбора{% endif %}
                 {% if card.classification == "confirmed" %}· подтверждено на даты поездки
                 {% elif card.classification == "preliminary" %}· предварительное предложение
                 {% else %}· справочное предложение{% endif %}
             </p>
             <p>{% if card.price != None %}{{ card.price }} {{ card.currency }}{% else %}цена неизвестна{% endif %}
                 {% if card.unit == "night" %} за ночь{% elif card.unit == "stay" %} за проживание{% endif %}
-                {% if card.group_price %} · {{ card.group_price }} {{ card.currency }} с доплатой за {{ card.capacity }} чел.{% endif %}
+                {% if card.max_guests %} · максимум {{ card.max_guests }} гостей{% endif %}
+                {% if card.sleeping_places %} · спальных мест {{ card.sleeping_places }}{% endif %}
+                {% if card.included_guests %} · гостей в тарифе {{ card.included_guests }}{% endif %}
+                {% if card.extra_guest_price %} · доплата за дополнительного гостя {{ card.extra_guest_price }} {{ card.currency }}{% endif %}
                 {% if card.price_byn %} · ориентировочно {{ card.price_byn }} BYN по курсу НБРБ{% endif %}
                 · {% if card.capacity %}до {{ card.capacity }} чел.{% else %}вместимость неизвестна{% endif %}
                 {% if card.availability == "available" %}· источник указал доступность

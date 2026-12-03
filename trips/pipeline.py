@@ -8,7 +8,7 @@ from django.db import transaction
 from django.forms.models import model_to_dict
 from django.utils import timezone
 
-from accommodations import services as housing
+from accommodations import housing_index, services as housing
 from accommodations.models import AccommodationPlan
 from collaboration.services import notify_trip
 from itineraries import services as routing
@@ -89,7 +89,9 @@ def _geocode_housing(run, result, locator):
 def _discover(run, trip, criteria, coordinates, interests, *, continuation):
     group = 5 <= criteria.guests <= 10
     locator = AddressResolver(locate=geocode, max_addresses=10 if group else 6, max_photon=5 if group else 2)
-    web = intelligence.discover(trip, criteria, locator=locator, mode=run.search_mode, continuation=continuation)
+    seed = housing_index.reusable_offers(trip) if continuation else ()
+    web = intelligence.discover(trip, criteria, locator=locator, mode=run.search_mode, continuation=continuation,
+                                seed=seed)
     try:
         result, sights = trip_discovery(criteria, coordinates, interests)
     except RoutingUnavailable as error:
@@ -174,7 +176,8 @@ def _schedule(trip, sights, interests, housing_total):
 
 
 @transaction.atomic
-def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web):
+def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web,
+           *, continuation=False):
     trip = lock_trip_for(user, run.trip_id, organizer=True).trip
     journey = Journey.objects.filter(trip=trip).first()
     run.refresh_from_db()
@@ -197,7 +200,7 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result,
     run.search_stats = web.stats
     for deal in web.deals:
         Deal.objects.get_or_create(trip=trip, source_url=deal["source_url"], defaults=deal)
-    run.housing_search = housing.run_search(user, trip.pk, demo=False, source_result=result)
+    run.housing_search = housing.run_search(user, trip.pk, demo=False, source_result=result, continuation=continuation)
     plan = AccommodationPlan.objects.filter(trip=trip).select_related("run").first()
     if plan is not None and (plan.demo or plan.run.criteria != housing.criteria_snapshot(trip)):
         plan = None
@@ -267,7 +270,8 @@ def generate(user, trip_id, *, mode=PipelineRun.Mode.BALANCED, continuation=Fals
         result, sights, web = _discover(run, trip, criteria, coordinates.get("destination"), interests,
                                         continuation=continuation)
         route = _route(run, trip, journey, coordinates)
-        _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web)
+        _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web,
+               continuation=continuation)
     except Exception:
         run.refresh_from_db()
         if run.status == PipelineRun.Status.RUNNING:

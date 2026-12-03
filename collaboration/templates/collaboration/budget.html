@@ -5,6 +5,10 @@
     <h1>Бюджет</h1>
     <p><a href="{% url 'trips:detail' trip.pk %}">{{ trip.title }}</a></p>
     <p>Лимит группы — {{ trip.total_budget }} BYN · жильё — до {{ trip.housing_budget }} BYN</p>
+    {% if housing %}
+        <p>Выбранное жильё — {{ housing.total }} BYN{% if housing.estimated_price %}, предварительная стоимость{% endif %}{% if housing.demo %}, демонстрационный план{% endif %}.
+            <a href="{% url 'accommodations:housing' trip.pk %}">Открыть план жилья</a></p>
+    {% endif %}
     <table>
         <thead><tr><th scope="col">Категория</th><th scope="col">План, BYN</th><th scope="col">Факт, BYN</th></tr></thead>
         <tbody>

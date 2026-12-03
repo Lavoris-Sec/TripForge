@@ -16,6 +16,7 @@ from .http import ProviderResponseError, fetch_json
 ENDPOINTS = {
     "fossgis": "https://overpass-api.de/api/interpreter",
     "private-coffee": "https://overpass.private.coffee/api/interpreter",
+    "dresel-europe": "https://ovp.dresel.systems/api/interpreter",
 }
 SIGHT_FILTERS = (
     '["tourism"~"^(attraction|museum|gallery|viewpoint|artwork|theme_park|zoo)$"]',
@@ -35,10 +36,10 @@ HOUSING_TYPES = {
 HOUSING_FILTER = '["tourism"~"^(hotel|motel|hostel|guest_house|apartment|chalet)$"]'
 
 
-def _elements(query):
-    if not settings.TRIPFORGE_OVERPASS_ENABLED:
+def _elements(query, *, instance=None):
+    if instance is None and not settings.TRIPFORGE_OVERPASS_ENABLED:
         raise RoutingUnavailable("Поиск по OpenStreetMap отключён.")
-    instance = settings.TRIPFORGE_OVERPASS_INSTANCE
+    instance = instance or settings.TRIPFORGE_OVERPASS_INSTANCE
     endpoint = ENDPOINTS.get(instance)
     if endpoint is None:
         raise RoutingUnavailable("Настройте разрешённый экземпляр Overpass.")

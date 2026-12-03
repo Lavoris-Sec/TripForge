@@ -12,6 +12,8 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST, require_safe
 from django.views.generic import FormView
 
+from accommodations.models import AccommodationPlan
+from accommodations.services import criteria_snapshot
 from trips.models import MemberStatus, TripRole
 from trips.services import lock_trip_for, trip_membership
 
@@ -30,10 +32,14 @@ def budget(request, trip_id):
         Expense.objects.filter(payer__trip=trip).values("category").annotate(total=Sum("amount"))
         .values_list("category", "total")
     )
+    housing = AccommodationPlan.objects.filter(trip=trip).select_related("run").first()
+    if housing and housing.run.criteria != criteria_snapshot(trip):
+        housing = None
     return render(request, "collaboration/budget.html", {
         "trip": trip, "organizer": membership.role == TripRole.ORGANIZER,
         "categories": [(label, amounts.get(value), actual.get(value, Decimal(0))) for value, label in Category.choices],
         "planned": sum(amounts.values(), Decimal(0)), "actual": sum(actual.values(), Decimal(0)),
+        "housing": housing,
     })
 
 

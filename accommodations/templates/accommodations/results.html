@@ -4,6 +4,14 @@
 <section class="panel">
     <h1>Результаты подбора</h1>
     <p><a href="{% url 'accommodations:housing' trip.pk %}">К предложениям</a></p>
+    {% if can_save and not run.demo and pipeline_run %}
+        <form method="post" action="{% url 'trips:generate' trip.pk %}" data-pending>
+            {% csrf_token %}
+            <input type="hidden" name="continue_search" value="1">
+            <input type="hidden" name="search_mode" value="{{ pipeline_run.search_mode }}">
+            <button type="submit">Продолжить поиск</button>
+        </form>
+    {% endif %}
     {% if run.demo %}<p>Демонстрационные данные</p>{% endif %}
     {% if run.source_diagnostics %}
         <h2>Источники поиска</h2>

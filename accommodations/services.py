@@ -1,7 +1,7 @@
 """Persistence for normalized imports and reproducible search snapshots."""
 
 from dataclasses import asdict
-from datetime import timedelta
+from datetime import datetime
 from decimal import Decimal
 from math import ceil
 
@@ -19,6 +19,7 @@ from providers.contracts import Provenance, SearchCriteria
 from trips.models import MemberStatus, Preference
 from trips.services import lock_trip_for
 
+from . import housing_index
 from .engine import select_plans
 from .models import AccommodationPlan, PlanItem, SearchRun, SourceListing
 
@@ -32,6 +33,8 @@ def store_import(user, trip_id, result):
     for record in result.records:
         values = asdict(record)
         values["city_key"] = record.city.casefold()
+        if record.source == "tavily":
+            values["quote_scope"] = housing_index.quote_scope(trip)
         listings = SourceListing.objects.filter(trip=trip)
         by_url = listings.filter(source_url=record.source_url).first()
         by_id = (
@@ -44,6 +47,8 @@ def store_import(user, trip_id, result):
         if old is not None:
             if old.provenance != record.provenance:
                 # Imported evidence cannot overwrite a live or demonstration row.
+                continue
+            if record.source == "tavily" and old.quote_scope == values["quote_scope"] and old.fetched_at > record.fetched_at:
                 continue
             for name, value in values.items():
                 setattr(old, name, value)
@@ -87,10 +92,15 @@ def _plan_data(plan):
                 "title": item.title, "source_url": item.source_url, "source": item.source,
                 "address": item.address, "availability": item.availability,
                 "capacity": item.capacity, "guests": guests, "cost": str(cost),
+                "max_guests": item.max_guests, "sleeping_places": item.sleeping_places,
+                "included_guests": item.included_guests,
+                "extra_guest_price": str(item.extra_guest_price) if item.extra_guest_price is not None else None,
                 "price": str(item.price), "price_unit": item.price_unit,
                 "fees": str(item.fees) if item.fees is not None else None,
                 "price_from": item.price_from, "provenance": item.provenance,
                 "fetched_at": item.fetched_at.isoformat(),
+                "availability_checked_at": (item.availability_checked_at.isoformat()
+                                            if item.availability_checked_at else None),
                 "latitude": str(item.latitude) if item.latitude is not None else None,
                 "longitude": str(item.longitude) if item.longitude is not None else None,
             }
@@ -99,13 +109,35 @@ def _plan_data(plan):
     }
 
 
+def dated_snapshot(snapshot, now):
+    """Keep the original calculation visible and flag any evidence that needs refreshing."""
+    plan = {**snapshot, "quote_expired": False, "items": []}
+    for saved in snapshot["items"]:
+        item = saved.copy()
+        if item["source"] == "tavily":
+            age = now - datetime.fromisoformat(item["fetched_at"])
+            if age > housing_index.OFFER_AGE:
+                plan["quote_expired"] = True
+            if age > housing_index.FEES_AGE:
+                plan["estimated_price"] = True
+            checked = item.get("availability_checked_at")
+            if not checked or now - datetime.fromisoformat(checked) > housing_index.AVAILABILITY_AGE:
+                plan["verified_availability"] = False
+                item["availability"] = "unknown"
+        plan["items"].append(item)
+    return plan
+
+
 @transaction.atomic
-def run_search(user, trip_id, *, demo, source_result=None, expected_criteria=None, expected_coordinates=None):
+def run_search(user, trip_id, *, demo, source_result=None, expected_criteria=None, expected_coordinates=None,
+               continuation=False):
     trip = lock_trip_for(user, trip_id, organizer=True).trip
     snapshot = criteria_snapshot(trip)
     if expected_criteria is not None and (snapshot != expected_criteria or online_coordinates(trip) != expected_coordinates):
         raise ValueError("Параметры поездки изменились. Запустите поиск повторно.")
+    now = timezone.now()
     if source_result is not None:
+        housing_index.observe(user, source_result.records)
         store_import(user, trip_id, source_result)
     criteria = SearchCriteria(trip.destination, trip.start_date, trip.end_date, trip.planned_guests)
     queryset = SourceListing.objects.filter(trip=trip, city_key=criteria.city.casefold())
@@ -113,17 +145,21 @@ def run_search(user, trip_id, *, demo, source_result=None, expected_criteria=Non
         queryset = queryset.filter(provenance=Provenance.DEMO)
     else:
         queryset = queryset.exclude(provenance=Provenance.DEMO).filter(
-            ~Q(source="tavily") | Q(fetched_at__gte=timezone.now() - timedelta(minutes=15)),
+            ~Q(source="tavily") | Q(quote_scope=housing_index.quote_scope(trip),
+                                    fetched_at__gte=now - housing_index.OFFER_AGE),
         )
-        if source_result and any(item.source == "Tavily" for item in source_result.diagnostics):
+        if not continuation and source_result and any(item.source == "Tavily" for item in source_result.diagnostics):
             urls = [item.source_url for item in source_result.records if item.source == "tavily"]
             queryset = queryset.filter(~Q(source="tavily") | Q(source_url__in=urls))
     listings = list(queryset.order_by("pk")[:MAX_INPUT_ROWS + 1])
+    records = tuple(filter(None, (housing_index.refresh_offer(row.as_record(), now)
+                                  for row in listings[:MAX_INPUT_ROWS])))
+    records = housing_index.merge_offers(records)
     preferences = Preference.objects.filter(
         membership__trip=trip, membership__status=MemberStatus.ACTIVE,
     ).values_list("housing_types", flat=True)
     result = select_plans(
-        [listing.as_record() for listing in listings[:MAX_INPUT_ROWS]], criteria,
+        list(housing_index.reuse_facts(user, records)), criteria,
         budget=trip.housing_budget, radius_m=trip.max_distance_m, housing_types=tuple(trip.housing_types),
         preferences=tuple(housing_type for choices in preferences for housing_type in choices),
         max_objects=settings.TRIPFORGE_MAX_LODGINGS,
@@ -150,14 +186,16 @@ def save_plan(user, trip_id, run_id, index, *, notify=True):
     run = get_object_or_404(SearchRun, pk=run_id, trip=trip)
     if index < 0 or index >= len(run.plans) or run.criteria != criteria_snapshot(trip):
         raise Http404
-    snapshot = run.plans[index]
+    snapshot = dated_snapshot(run.plans[index], timezone.now())
+    if snapshot["quote_expired"]:
+        raise Http404
     plan, _ = AccommodationPlan.objects.update_or_create(
         trip=trip,
         defaults={
             "run": run, "selected_index": index, "total": Decimal(snapshot["total"]), "demo": run.demo,
             "diameter_m": snapshot["diameter_m"], "estimated_price": snapshot["estimated_price"],
             "verified_availability": snapshot["verified_availability"],
-            "walking_max_m": None,
+            "walking_max_m": run.walking_distances.get(str(index)),
         },
     )
     plan.items.all().delete()
@@ -171,12 +209,28 @@ def save_plan(user, trip_id, run_id, index, *, notify=True):
 
 
 def walking_points(plan):
-    items = list(plan.items.order_by("pk"))
+    return snapshot_walking_points([item.snapshot for item in plan.items.order_by("pk")])
+
+
+def snapshot_walking_points(items):
     if len(items) < 2 or any(
-        item.snapshot.get("latitude") is None or item.snapshot.get("longitude") is None for item in items
+        item.get("latitude") is None or item.get("longitude") is None for item in items
     ):
         return []
-    return [[float(item.snapshot["longitude"]), float(item.snapshot["latitude"])] for item in items]
+    return [[float(item["longitude"]), float(item["latitude"])] for item in items]
+
+
+@transaction.atomic
+def store_comparison_walking(user, trip_id, run_id, index, distance):
+    trip = lock_trip_for(user, trip_id, organizer=True).trip
+    run = get_object_or_404(SearchRun, pk=run_id, trip=trip, demo=False)
+    if run.criteria != criteria_snapshot(trip) or not 0 <= index < len(run.plans):
+        raise Http404
+    requested = sorted(snapshot_walking_points(run.plans[index]["items"]))
+    for candidate, plan in enumerate(run.plans):
+        if sorted(snapshot_walking_points(plan["items"])) == requested:
+            run.walking_distances[str(candidate)] = distance
+    run.save(update_fields=["walking_distances"])
 
 
 @transaction.atomic

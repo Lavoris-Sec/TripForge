@@ -14,6 +14,7 @@
                     Кредитов по ответам Tavily {{ stats.reported }}, зарезервировано {{ stats.reserved }}.
                     {% if stats.unreported_requests %}Без данных о расходе {{ stats.unreported_requests }}.{% endif %}
                     Повторно использовано ответов {{ stats.reused }}.
+                    {% if stats.reused_offers %}Свежих предложений из предыдущего подбора {{ stats.reused_offers }}.{% endif %}
                 </p>
                 <p>Уникальных объявлений {{ stats.unique_listings }}. С ценой {{ stats.priced }},
                     с вместимостью {{ stats.capacity_known }}, с координатами {{ stats.located }}.</p>

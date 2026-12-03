@@ -74,6 +74,10 @@ class Listing:
     availability_from: date | None = None
     availability_to: date | None = None
     availability_checked_at: datetime | None = None
+    max_guests: int | None = None
+    sleeping_places: int | None = None
+    included_guests: int | None = None
+    extra_guest_price: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)

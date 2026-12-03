@@ -4,6 +4,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
 from django.views.generic import FormView
@@ -164,8 +165,11 @@ def results(request, trip_id, run_id):
     membership = trip_membership(request.user, trip_id)
     run = get_object_or_404(SearchRun, pk=run_id, trip_id=trip_id)
     stale = run.criteria != services.criteria_snapshot(membership.trip)
+    now = timezone.now()
     plans = [
-        (index, plan, [RECOMMENDATIONS[label] for label in plan["labels"]])
+        (index, {**services.dated_snapshot(plan, now), "walking_m": run.walking_distances.get(str(index)),
+                 "walkable": not run.demo and bool(services.snapshot_walking_points(plan["items"]))},
+         [RECOMMENDATIONS[label] for label in plan["labels"]])
         for index, plan in enumerate(run.plans)
     ]
     confirmed = [entry for entry in plans if entry[1]["verified_availability"] and not entry[1]["estimated_price"]]
@@ -201,6 +205,23 @@ def calculate_walking(request, trip_id):
             if not services.store_walking_distance(request.user, trip_id, plan.pk, plan.saved_at, distance):
                 messages.warning(request, "План изменился. Запустите расчёт ещё раз.")
     return redirect("accommodations:housing", trip_id=trip_id)
+
+
+@login_required
+@require_POST
+def comparison_walking(request, trip_id, run_id, index):
+    trip = trip_membership(request.user, trip_id, organizer=True).trip
+    run = get_object_or_404(SearchRun, pk=run_id, trip=trip, demo=False)
+    if run.criteria != services.criteria_snapshot(trip) or not 0 <= index < len(run.plans):
+        raise Http404
+    if str(index) not in run.walking_distances:
+        try:
+            distance = walking_diameter(services.snapshot_walking_points(run.plans[index]["items"]))
+        except RoutingUnavailable as error:
+            messages.warning(request, str(error))
+        else:
+            services.store_comparison_walking(request.user, trip_id, run_id, index, distance)
+    return redirect("accommodations:results", trip_id=trip_id, run_id=run_id)
 
 
 class CoordinatesView(LoginRequiredMixin, FormView):

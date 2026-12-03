@@ -243,7 +243,11 @@ class IntelligenceTests(TestCase):
             timezone.now(),
         )
         card, listing, _, _ = evidence.verify_hit(criteria, hit, {"housing"}, {}, rub_rate=Decimal("0.036"))
-        self.assertEqual((listing.price, listing.capacity), (Decimal("158.40"), 3))
+        from accommodations.engine import stay_cost
+
+        self.assertEqual((listing.price, listing.capacity), (Decimal("140.40"), 4))
+        self.assertEqual((listing.max_guests, listing.included_guests, listing.extra_guest_price), (4, 2, Decimal("18.00")))
+        self.assertEqual(stay_cost(listing, 2, 3), Decimal("316.80"))
         self.assertEqual(listing.address, "Кирова улица, 118")
         self.assertEqual(card["guest_supplement"], "500")
         self.assertFalse(card["verified_price"])
@@ -383,8 +387,9 @@ class IntelligenceTests(TestCase):
         self.assertFalse(_same_address(house, street, "проспект Дзержинского 10, Минск", "Минск"))
         self.assertFalse(_same_address("10", street, "проспект Дзержинского 10, к. 2, Минск", "Минск"))
 
+    @patch("providers.address._elements")
     @patch("providers.address.fetch_json")
-    def test_photon_biases_city_and_uses_verified_belarusian_street_alias(self, fetch):
+    def test_photon_biases_city_and_uses_verified_belarusian_street_alias(self, fetch, elements):
         from providers.address import photon_address
 
         def feature(city, country, street, longitude):
@@ -394,13 +399,45 @@ class IntelligenceTests(TestCase):
         fetch.return_value = {"features": [
             feature("Усвяты", "RU", "улица Максима Горького", 23.8),
             feature("Гродна", "BY", "вуліца Максіма Горкага", 23.822847),
+            {"properties": {"countrycode": "BY", "city": "Гродна", "osm_id": 123,
+                            "osm_type": "W", "osm_key": "highway"}},
         ]}
+        elements.return_value = ([{"type": "way", "id": 123, "tags": {
+            "name:ru": "улица Максима Горького", "name:be": "вуліца Максіма Горкага",
+        }}], timezone.now())
         self.assertEqual(photon_address("Горького Максима ул. 63", "Гродно"), (53.694569, 23.822847))
         params = fetch.call_args.kwargs["params"]
-        self.assertEqual(params["q"], "вуліца Максіма Горкага 63, Гродна")
+        self.assertEqual(params["q"], "Горького Максима ул. 63, Гродно")
         self.assertIn("lat", params)
-        self.assertEqual(photon_address("вуліца Максіма Горкага 63", "Гродно"), (53.694569, 23.822847))
+        self.assertEqual(photon_address("ул. Максима Горького 63", "Гродно"), (53.694569, 23.822847))
         self.assertEqual(fetch.call_count, 1)
+        elements.assert_called_once()
+
+    def test_beds_alone_do_not_prove_rate_occupancy(self):
+        start = timezone.localdate()
+        criteria = SearchCriteria("Брест", start, start + timedelta(days=2), 5)
+        hit = tavily.SearchHit("https://brest.sutochno.ru/321456", "Квартира, Брест",
+                               "60 BYN за ночь. 5 спальных мест.", timezone.now())
+        card, listing, _, _ = evidence.verify_hit(criteria, hit, {"housing"}, {})
+        self.assertEqual(card["sleeping_places"], 5)
+        self.assertIsNone(listing)
+
+    @override_settings(TRIPFORGE_ADDRESS_OVERPASS_INSTANCE="dresel-europe")
+    @patch("providers.address._elements")
+    def test_batch_catalog_aliases_require_an_exact_or_unique_short_street(self, elements):
+        from providers.address import _alias_key, _catalog_aliases
+
+        elements.return_value = ([
+            {"tags": {"name:ru": "улица Воинов-Освободителей", "name:be": "вуліца Воінаў-Вызваліцеляў"}},
+            {"tags": {"name:ru": "улица Героев-Освободителей", "name:be": "вуліца Герояў-Вызваліцеляў"}},
+            {"tags": {"name:ru": "улица Молодежная", "name:be": "вуліца Моладзевая"}},
+        ], timezone.now())
+        ambiguous = frozenset({"освободителей"})
+        unique = frozenset({"молодежная"})
+        _catalog_aliases("Брест", {ambiguous, unique})
+        self.assertFalse(cache.get(_alias_key("Брест", ambiguous)))
+        self.assertIn("вуліца Моладзевая", cache.get(_alias_key("Брест", unique)).values())
+        elements.assert_called_once()
 
     def test_ads_at_same_exact_pin_need_evidence_of_distinct_units(self):
         from dataclasses import replace

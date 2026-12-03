@@ -16,8 +16,8 @@ MONEY = re.compile(
     r"(BYN|USD|EUR|RUB|₽|бел\.?\s*руб\.?|белорусских рублей)(?![\w])", re.I,
 )
 CAPACITY = re.compile(
-    r"(?<!\d)(?<!\d )([1-9]\d{0,2})\s*(?:гост\w*|человек\w*|спальных\s+мест)\b|"
-    r"(?:гостей|спальных мест|вместимость)\s*[:–-]\s*([1-9]\d{0,2})\b", re.I,
+    r"(?<!\d)(?<!\d )([1-9]\d{0,2})\s*(?:гост\w*|человек\w*)\b|"
+    r"(?:гостей|вместимость)\s*[:–-]\s*([1-9]\d{0,2})\b", re.I,
 )
 NIGHT = re.compile(r"^(?:\s*[/–—-]\s*|\s+за\s+|\s+в\s+)(?:1\s+)?(?:ночь|сутки|night)\b", re.I)
 STAY = re.compile(r"^\s+за\s+(?:весь\s+период|проживание|все\s+ночи)\b", re.I)
@@ -38,12 +38,16 @@ PLACE_WORDS = {
     "достопримечательность": r"замок|площадь|собор|памятник|усадьба|центр искусств",
 }
 ADDRESS = re.compile(
-    r"\b(?:ул(?:ица|\.)|проспект|пр-т|переулок|пер\.)\s+[А-ЯЁA-Z][\w .-]{2,45},?\s+\d{1,4}[\w/.-]*",
+    r"\b(?:ул(?:ица|\.)|вул(?:іца|\.)|проспект|праспект|пр-т|переулок|завулак|пер\.)"
+    r"\s+[\w .-]{2,45},?\s+\d{1,4}[\w/.-]*",
     re.I,
 )
 ADDRESS_SUFFIX = re.compile(r"\b(?:[А-ЯЁA-Z][а-яёa-z-]+\s+){1,3}(?:улица|ул\.|проспект|переулок),?\s+\d{1,4}[\w/.-]*")
+ADDRESS_DETAIL = re.compile(r"(?:[,\s]+(?:корпус|корп\.?|к\.)\s*\d+[а-яa-z]?)?"
+                            r"(?:[,\s]+(?:кв(?:артира)?\.?|кватэра)\s*\d+[а-яa-z]?)?", re.I)
 RATE_CAPACITY = re.compile(r"(?:включает проживание|цена (?:за|для))\s+(?:не более\s+|до\s+)?(\d{1,3})\s+гост\w*", re.I)
-MAX_CAPACITY = re.compile(r"максимум\s+(?:гостей\s*[:–-]?\s*(\d{1,3})|(\d{1,3})\s+гост\w*)", re.I)
+MAX_CAPACITY = re.compile(r"(?:максимум|до)\s+(?:гостей\s*[:–-]?\s*(\d{1,3})|(\d{1,3})\s+гост\w*)", re.I)
+SLEEPING_PLACES = re.compile(r"(\d{1,3})\s+спальных\s+мест\b|спальных\s+мест\s*[:–-]\s*(\d{1,3})\b", re.I)
 GUEST_SUPPLEMENT = re.compile(r"^\W*(?:за\s+(?:1\s+)?(?:сутки|ночь)\s*)?доплата\s+за\s+каждого"
                               r"\s+дополнительного\s+гостя\s+свыше\s+(\d{1,3})\b", re.I)
 SUGGESTIONS = re.compile(r"\b(?:похожие (?:объявления|объекты)|вам также понравится|другие предложения)\b", re.I)
@@ -241,20 +245,13 @@ def _verified_commercial_facts(text, quotes, row, direct):
     return amount, currency, unit, capacity, price_evidence
 
 
-def _supplement_for_group(text, currency, capacity, guests):
-    """Price a usable subset of the group at the stated per-guest surcharge."""
-    maxima = {int(match[1] or match[2]) for match in MAX_CAPACITY.finditer(text)}
-    if len(maxima) != 1 or not capacity or capacity >= guests:
-        return None
-    maximum = maxima.pop()
-    priced_guests = min(guests, maximum)
-    if priced_guests <= capacity:
-        return None
+def _supplement(text, currency, unit, included):
+    """Keep the per-person surcharge in the same currency and period as the base."""
     for amount, code, period, match in _prices(text):
         condition = GUEST_SUPPLEMENT.match(text[match.end():])
-        if code == currency and period == "night" and condition and int(condition[1]) == capacity:
+        if code == currency and period == unit and condition and int(condition[1]) == included:
             excerpt = text[match.start():match.end() + condition.end()][:240]
-            return priced_guests, amount * (priced_guests - capacity), excerpt
+            return amount, excerpt
     return None
 
 
@@ -292,16 +289,33 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
     if address and not re.search(r"\d|улиц|проспект|переул", address, re.I):
         address = None
     if not address and kind == "housing" and direct:
-        match = ADDRESS.search(hit.title) or ADDRESS_SUFFIX.search(hit.title) or ADDRESS.search(text)
-        address = match[0].rstrip(".,") if match else None
+        for fragment in (hit.title, text):
+            match = ADDRESS.search(fragment) or ADDRESS_SUFFIX.search(fragment)
+            if match:
+                details = ADDRESS_DETAIL.match(fragment, match.end())
+                address = fragment[match.start():details.end()].rstrip(".,")
+                break
     lat, lon = _coordinates(row, text)
     if kind == "housing" and not address:
         lat, lon = None, None
     coordinate_source = "источник" if lat is not None else None
+    maximum = sleeping = included = extra = None
     if kind == "housing":
         street, occupancy, coordinates = _entity_metadata(text, criteria.city)
         address = address or plain_text(street, 200) or None
         capacity = capacity or occupancy
+        maxima = {int(a or b) for a, b in MAX_CAPACITY.findall(RATE_CAPACITY.sub("", text))}
+        beds = {int(a or b) for a, b in SLEEPING_PLACES.findall(text)}
+        limits = {int(value) for value in RATE_CAPACITY.findall(text)}
+        maximum = next(iter(maxima)) if len(maxima) == 1 else occupancy
+        sleeping = next(iter(beds)) if len(beds) == 1 else None
+        included = next(iter(limits)) if len(limits) == 1 else None
+        if maximum and included is None and not limits:
+            capacity = maximum
+        if limits:
+            capacity = min(limits)
+        if maximum and capacity:
+            capacity = min(maximum, capacity)
         if lat is None and coordinates[0] is not None:
             lat, lon = coordinates
             coordinate_source = "JSON-LD"
@@ -318,6 +332,7 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
         "url": hit.url, "source": source, "title": name, "kind": kind or "reference",
         "address": address, "price": str(amount) if amount is not None else None, "unit": unit,
         "currency": currency, "capacity": capacity, "fees": str(fees) if fees is not None else None,
+        "max_guests": maximum, "sleeping_places": sleeping, "included_guests": included,
         "latitude": lat, "longitude": lon, "evidence": quote or None,
         "facts": {**{field: snippet for field, snippet in quotes.items() if snippet and field != "general"},
                   **({"price": price_evidence} if price_evidence and not quotes["price"] else {})},
@@ -355,16 +370,19 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
                                and evidenced_date(criteria.check_out.isoformat(), price_evidence or "")
                                and not re.search(r"\bот\s+\d", price_evidence or "", re.I))
         card["verified_price"] = confirmed_price
-        supplement = _supplement_for_group(text, currency, capacity, criteria.guests) if unit == "night" and direct else None
+        supplement = _supplement(text, currency, unit, included) if direct and unit and maximum and included else None
         calculated_price = amount
         if supplement and amount is not None:
-            capacity, extra, fragment = supplement
-            calculated_price += extra
-            card.update(capacity=capacity, group_price=str(calculated_price), guest_supplement=str(extra))
+            extra, fragment = supplement
+            capacity = maximum
+            charged_extra = extra * max(0, min(criteria.guests, capacity) - included)
+            card.update(capacity=capacity, group_price=str(amount + charged_extra),
+                        guest_supplement=str(charged_extra), extra_guest_price=str(extra))
             card["facts"]["guest_supplement"] = fragment
         if rub_rate and currency == "RUB" and calculated_price is not None:
             calculated_price = (calculated_price * rub_rate).quantize(Decimal("0.01"))
             fees = (fees * rub_rate).quantize(Decimal("0.01")) if fees is not None else None
+            extra = (extra * rub_rate).quantize(Decimal("0.01")) if extra is not None else None
             card["price_byn"] = str(calculated_price)
             card["rub_rate"] = str(rub_rate)
             confirmed_price = False
@@ -399,6 +417,8 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
                     "capacity": capacity, "address": address, "fees": fees, "price_from": not confirmed_price,
                     "latitude": lat, "longitude": lon,
                 }, Provenance.LIVE, hit.fetched_at)
+                listing = replace(listing, max_guests=maximum, sleeping_places=sleeping,
+                                  included_guests=included, extra_guest_price=extra)
                 if availability != Availability.UNKNOWN:
                     listing = replace(listing, availability=availability, availability_from=start,
                                       availability_to=end, availability_checked_at=hit.fetched_at)

@@ -40,6 +40,7 @@
 | `providers/http.py`, `providers/heigit.py` | HTTPX-транспорт, геокодирование и маршрутизация через HeiGIT |
 | `accommodations/engine.py` | Чистый алгоритм расчёта и сравнения комбинаций |
 | `accommodations/forms.py`, `accommodations/urls.py`, `accommodations/services.py` | Формы загрузки и координат, маршруты, запись предложений и снимков подбора |
+| `accommodations/housing_index.py` | Правила хранения характеристик, сроков актуальности веб-тарифов, повторного использования и дедупликации |
 | `accommodations/migrations/0001_initial.py` | Первая схема хранения предложений, запусков и плана |
 | `accommodations/templates/accommodations/` | Список жилья, импорт, результаты и подтверждение координат |
 | `providers/overpass.py` | Импорт мест из Overpass |

@@ -26,7 +26,7 @@
               data-pipeline-status="{% url 'trips:pipeline_status' trip.pk %}">
             {% csrf_token %}
             {{ mode_form.as_div }}
-            {% if pipeline_run.search_stats and pipeline_run.status != "running" %}
+            {% if pipeline_run.housing_search_id and pipeline_run.status != "running" %}
                 <input type="hidden" name="continue_search" value="1">
                 <button type="submit">Продолжить поиск</button>
             {% else %}

@@ -2,19 +2,22 @@
 
 import hashlib
 import re
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from decimal import Decimal
 from itertools import combinations
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 
-from accommodations.engine import distinct_web_units, haversine_m, select_plans
+from accommodations.engine import allocate, distinct_web_units, haversine_m, select_plans, stay_cost
+from accommodations.housing_index import merge_offers, property_identity
 from providers import evidence, gemini, prompts, tavily
-from providers.address import AddressResolver
-from providers.contracts import Availability, Diagnostic, PriceUnit, SearchResult
+from providers.address import AddressResolver, _address_parts
+from providers.contracts import Availability, Diagnostic, SearchResult
 from providers.exchange import rub_rate
 
 from .models import PipelineRun
@@ -72,24 +75,39 @@ def _selection(trip, criteria, records):
                         housing_types=tuple(trip.housing_types), max_objects=settings.TRIPFORGE_MAX_LODGINGS)
 
 
-def _inspect(trip, criteria, hits, proposed, locator, rate):
-    listings, places, deals, cards = [], [], [], []
+def _inspect(trip, criteria, hits, proposed, locator, rate, *, final=False):
+    eligible, places, deals, cards = [], [], [], []
     for key, (hit, topics) in hits.items():
         card, listing, place, deal = evidence.verify_hit(criteria, hit, topics, proposed.get(key, {}), rub_rate=rate)
         if listing:
-            nights = (criteria.check_out - criteria.check_in).days if listing.price_unit == PriceUnit.NIGHT else 1
-            if listing.availability != Availability.UNAVAILABLE and listing.price * nights + (listing.fees or 0) <= trip.housing_budget:
-                listing, source = locator.resolve(listing)
-                if source:
-                    card.update(latitude=float(listing.latitude), longitude=float(listing.longitude), coordinate_source=source)
-                    card["missing"].remove("точные координаты для расчёта расстояния")
-            listings.append(listing)
+            eligible.append((listing, card))
         cards.append(card)
         if place:
             place["external_id"] = hashlib.sha256(key.encode()).hexdigest()
             places.append(place)
         if deal:
             deals.append(deal)
+    group = 5 <= criteria.guests <= 10
+    streets = {item.source_url: frozenset(_address_parts(item.address or "", item.city)[1]) for item, _ in eligible}
+    counts = Counter(streets.values())
+    eligible.sort(key=lambda pair: (-counts[streets[pair[0].source_url]] if streets[pair[0].source_url] else 0,
+                                    _stay_cost(pair[0], criteria)))
+    if group:
+        locator.prepare([item for item, _ in eligible if item.availability != Availability.UNAVAILABLE
+                         and _stay_cost(item, criteria) <= trip.housing_budget
+                         and streets[item.source_url]
+                         and (final or counts[streets[item.source_url]] > 1)])
+    listings = []
+    for listing, card in eligible:
+        street = streets[listing.source_url]
+        promising = not group or final or street and counts[street] > 1
+        if (promising and listing.availability != Availability.UNAVAILABLE
+                and _stay_cost(listing, criteria) <= trip.housing_budget):
+            listing, source = locator.resolve(listing, reserve=2 if group and not final else 0)
+            if source:
+                card.update(latitude=float(listing.latitude), longitude=float(listing.longitude), coordinate_source=source)
+                card["missing"] = [field for field in card["missing"] if field != "точные координаты для расчёта расстояния"]
+        listings.append(listing)
     return listings, places, deals, cards
 
 
@@ -113,8 +131,7 @@ def _neighborhood(cards, city, searched):
 
 
 def _stay_cost(listing, criteria):
-    period = (criteria.check_out - criteria.check_in).days if listing.price_unit == PriceUnit.NIGHT else 1
-    return listing.price * period + (listing.fees or Decimal(0))
+    return stay_cost(listing, (criteria.check_out - criteria.check_in).days)
 
 
 def _pair_statistics(trip, criteria, listings):
@@ -129,7 +146,8 @@ def _pair_statistics(trip, criteria, listings):
         if first.capacity + second.capacity < criteria.guests:
             continue
         checks["pairs_with_seats"] += 1
-        if _stay_cost(first, criteria) + _stay_cost(second, criteria) > trip.housing_budget:
+        _, costs = allocate((first, second), criteria.guests, (criteria.check_out - criteria.check_in).days)
+        if sum(costs) > trip.housing_budget:
             continue
         checks["pairs_within_budget"] += 1
         if None in (first.latitude, first.longitude, second.latitude, second.longitude):
@@ -193,11 +211,37 @@ def _enough(plans, mode, guests):
     )
 
 
-def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, continuation=False):
+def _restored_cards(seed, fresh):
+    observed = {property_identity(item): item.fetched_at for item in fresh}
+    for item in seed:
+        latest = observed.get(property_identity(item))
+        if latest is not None and latest >= item.fetched_at:
+            continue
+        missing = []
+        if item.fees is None:
+            missing.append("сборы")
+        if item.latitude is None:
+            missing.append("точные координаты для расчёта расстояния")
+        if item.availability == Availability.UNKNOWN:
+            missing.append("доступность на даты")
+        yield {
+            "url": item.source_url, "source": urlsplit(item.source_url).hostname, "kind": "housing", "title": item.title,
+            "address": item.address, "price": str(item.price), "currency": item.currency, "unit": item.price_unit,
+            "capacity": item.capacity, "max_guests": item.max_guests, "sleeping_places": item.sleeping_places,
+            "included_guests": item.included_guests,
+            "extra_guest_price": str(item.extra_guest_price) if item.extra_guest_price is not None else None,
+            "fetched_at": item.fetched_at.isoformat(), "availability": item.availability, "missing": missing,
+            "classification": "confirmed" if item.availability == Availability.AVAILABLE and not item.price_from
+            else "reference" if item.availability == Availability.UNAVAILABLE else "preliminary", "reused": True,
+        }
+
+
+def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, continuation=False, seed=()):
     if not settings.TRIPFORGE_INTELLIGENCE_ENABLED:
-        return Discoveries(SearchResult())
+        return Discoveries(SearchResult(), cards=tuple(_restored_cards(seed, ())))
     if not settings.TAVILY_API_KEY:
-        return Discoveries(SearchResult(diagnostics=(Diagnostic("Tavily", "disabled", "Ключ Tavily не настроен."),)))
+        return Discoveries(SearchResult(diagnostics=(Diagnostic("Tavily", "disabled", "Ключ Tavily не настроен."),)),
+                           cards=tuple(_restored_cards(seed, ())))
     locator = locator or AddressResolver()
     hits, diagnostics = {}, []
     credit_limit = 10 if mode == PipelineRun.Mode.EXTENDED or continuation else 8
@@ -210,6 +254,17 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
     rate = None
     rate_checked = False
     blocked = False
+
+    def selection(fresh):
+        return _selection(trip, criteria, merge_offers(seed, fresh)).plans
+
+    def neighborhood(cards):
+        previous = [
+            {"address": item.address, "price": str(item.price), "capacity": item.capacity,
+             "latitude": item.latitude, "classification": "preliminary"}
+            for item in seed if item.availability != Availability.UNAVAILABLE
+        ]
+        return _neighborhood([*cards, *previous], criteria.city, searched_streets)
 
     def unpack():
         nonlocal rate, rate_checked
@@ -288,36 +343,36 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
     query(primary)
     query(leisure)
     records, _, _, cards = unpack()
-    plans = _selection(trip, criteria, records).plans
+    plans = selection(records)
     for step in (focused, capacity, dated):
         if blocked or (_enough(plans, mode, criteria.guests) and not continuation):
             break
         if group and len(searched_streets) < (2 if continuation else 1):
-            adjacent = _neighborhood(cards, criteria.city, searched_streets)
+            adjacent = neighborhood(cards)
             if adjacent:
                 query(adjacent, country="belarus")
                 records, _, _, cards = unpack()
-                plans = _selection(trip, criteria, records).plans
+                plans = selection(records)
                 if _enough(plans, mode, criteria.guests) and not continuation:
                     break
         query(step)
         records, _, _, cards = unpack()
-        plans = _selection(trip, criteria, records).plans
+        plans = selection(records)
     if not blocked and (continuation or not _enough(plans, mode, criteria.guests)):
         enrich(cards, include_catalog=group and (mode == PipelineRun.Mode.EXTENDED or continuation))
         records, _, _, cards = unpack()
-        plans = _selection(trip, criteria, records).plans
+        plans = selection(records)
         if discovered_links and not _enough(plans, mode, criteria.guests):
             enrich(cards)
             records, _, _, cards = unpack()
-            plans = _selection(trip, criteria, records).plans
+            plans = selection(records)
     if not blocked and (continuation or not _enough(plans, mode, criteria.guests)):
-        area = _neighborhood(cards, criteria.city, searched_streets) if group else None
+        area = neighborhood(cards) if group else None
         refinement = area or _refinement(cards, criteria.city)
         if refinement:
             query(refinement, country="belarus" if area else None)
         records, _, _, cards = unpack()
-        plans = _selection(trip, criteria, records).plans
+        plans = selection(records)
     if not blocked and (continuation or not _enough(plans, mode, criteria.guests)):
         if mode == PipelineRun.Mode.EXTENDED or not plans:
             qualifier = "похожие объявления тот же район" if continuation else "отдельные карточки с адресом"
@@ -330,7 +385,8 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
         usage.max_credits = credit_limit
         return Discoveries(SearchResult(diagnostics=tuple(diagnostics) or (
             Diagnostic("Tavily", "empty", "Поиск не вернул ссылок."),)),
-            stats=_report(trip, criteria, usage, cards, records, ()))
+            cards=tuple(_restored_cards(seed, ())),
+            stats={**_report(trip, criteria, usage, cards, records, plans), "reused_offers": len(seed)})
     proposed = {}
     gemini_budget = gemini.RequestBudget()
     considered = set()
@@ -363,31 +419,36 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
                 break
 
     structure()
-    listings, places, deals, cards = _inspect(trip, criteria, hits, proposed, locator, rate)
-    plans = _selection(trip, criteria, listings).plans
+    listings, places, deals, cards = _inspect(trip, criteria, hits, proposed, locator, rate, final=True)
+    plans = selection(listings)
     usage.max_credits = credit_limit
     if group and not blocked and (continuation or not _enough(plans, mode, criteria.guests)):
-        adjacent = _neighborhood(cards, criteria.city, searched_streets)
+        adjacent = neighborhood(cards)
         if adjacent:
             query(adjacent, country="belarus")
             unpack()  # Refresh the exchange rate if the new results introduce RUB.
             structure()
-            listings, places, deals, cards = _inspect(trip, criteria, hits, proposed, locator, rate)
-            plans = _selection(trip, criteria, listings).plans
+            listings, places, deals, cards = _inspect(trip, criteria, hits, proposed, locator, rate, final=True)
+            plans = selection(listings)
         if not _enough(plans, mode, criteria.guests) and mode == PipelineRun.Mode.EXTENDED and usage.reserved < credit_limit:
             enrich(cards, include_catalog=not extracted_catalogs)
             unpack()
             structure()
-            listings, places, deals, cards = _inspect(trip, criteria, hits, proposed, locator, rate)
-            plans = _selection(trip, criteria, listings).plans
+            listings, places, deals, cards = _inspect(trip, criteria, hits, proposed, locator, rate, final=True)
+            plans = selection(listings)
     diagnostics.append(Diagnostic(
         "Tavily", "ok", f"Ссылок: {len(cards)}. Оценок жилья для расчёта: {len(listings)}. "
         f"Мест: {len(places)}. Акций с подтверждённым сроком: {len(deals)}.",
     ))
+    restored = list(_restored_cards(seed, listings))
+    restored_urls = {entry["url"] for entry in restored}
     return Discoveries(SearchResult(records=tuple(listings), diagnostics=tuple(diagnostics)),
-                       tuple(places), tuple(deals), tuple(cards), {
+                       tuple(places), tuple(deals), (*restored, *(card for card in cards if card["url"] not in restored_urls)), {
                            **_report(trip, criteria, usage, cards, listings, plans),
                            "neighborhood_queries": len(searched_streets),
+                           "reused_offers": len(seed),
+                           "address_attempts": len(locator.attempted),
+                           "photon_lookups": locator.photon_calls,
                            "catalog_links": len(discovered_links),
                            "gemini_requests": gemini_budget.used,
                            "gemini_failures": gemini_budget.failures,

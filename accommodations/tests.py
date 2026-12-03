@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from unittest import TestCase as UnitTest
@@ -18,7 +18,9 @@ from providers.imports import import_listings
 from trips.models import BudgetMode, Transport, Trip, TripMember, TripRole
 
 from .engine import select_plans
-from .models import AccommodationPlan, SearchRun, SourceListing
+from .housing_index import merge_offers, reuse_facts
+from .models import AccommodationPlan, HousingIndexEntry, SearchRun, SourceListing
+from .services import run_search
 
 DEMO = Path(__file__).resolve().parents[1] / "providers" / "fixtures" / "housing_demo.csv"
 
@@ -87,6 +89,15 @@ class EngineTests(UnitTest):
         ranked = dict(result.recommendations)
         self.assertEqual(ranked["economy"].assigned, (2, 3))
         self.assertEqual(ranked["comfort"].assigned, (5,))
+
+    def test_surcharges_allow_comparing_economy_with_equal_occupancy(self):
+        first = replace(self.first, capacity=5, price=Decimal(80))
+        second = replace(self.second, capacity=3, included_guests=1,
+                         price=Decimal(90), extra_guest_price=Decimal(12))
+        result = select_plans([first, second], replace(self.criteria, guests=6), budget=Decimal(400), radius_m=300)
+        ranked = dict(result.recommendations)
+        self.assertEqual((ranked["economy"].assigned, ranked["economy"].total), ((5, 1), Decimal(340)))
+        self.assertEqual((ranked["comfort"].assigned, ranked["comfort"].total), ((3, 3), Decimal(388)))
 
 
 class GeocodingTests(UnitTest):
@@ -194,6 +205,47 @@ class HousingFlowTests(TestCase):
         self.assertEqual(self.client.post(self.url("save", run.pk, 0)).status_code, 404)
         self.assertFalse(AccommodationPlan.objects.exists())
 
+    def test_continuation_keeps_fresh_offer_but_not_its_expired_availability_or_fees(self):
+        now = timezone.now()
+        first, second = import_listings(DEMO, demo=True).records
+        first = replace(first, source="tavily", provenance=Provenance.LIVE, fetched_at=now - timedelta(minutes=20),
+                        availability=Availability.AVAILABLE, availability_checked_at=now - timedelta(minutes=20),
+                        availability_from=self.trip.start_date, availability_to=self.trip.end_date)
+        second = replace(second, source="tavily", provenance=Provenance.LIVE, fetched_at=now)
+        diagnostic = (Diagnostic("Tavily", "ok", "Данные"),)
+        run_search(self.organizer, self.trip.pk, demo=False, source_result=SearchResult((first,), diagnostic))
+        run = run_search(self.organizer, self.trip.pk, demo=False,
+                         source_result=SearchResult((second,), diagnostic), continuation=True)
+        plan, = run.plans
+        self.assertEqual(len(plan["items"]), 2)
+        self.assertTrue(plan["estimated_price"])
+        self.assertFalse(plan["verified_availability"])
+        self.assertIsNone(next(item for item in plan["items"] if item["source_url"] == first.source_url)["fees"])
+        SourceListing.objects.filter(source_url=first.source_url).update(fetched_at=now - timedelta(minutes=31))
+        self.assertFalse(run_search(self.organizer, self.trip.pk, demo=False, continuation=True).plans)
+        self.trip.planned_guests = 6
+        self.trip.save(update_fields=["planned_guests"])
+        self.assertFalse(run_search(self.organizer, self.trip.pk, demo=False, continuation=True).plans)
+
+    @override_settings(TRIPFORGE_HOUSING_INDEX_DOMAINS={"example.com"})
+    def test_index_keeps_licensed_static_fields_and_deduplicates_an_explicit_unit(self):
+        record, _ = import_listings(DEMO, demo=True).records
+        first = replace(record, address="Минск, пр-т Победителей, 12 корп. 2, кв. 8",
+                        source="tavily", provenance=Provenance.LIVE, fetched_at=timezone.now(), max_guests=4)
+        second = replace(first, source_url="https://other.example/other",
+                         address="проспект Победителей 12 к. 2, квартира 8")
+        self.assertEqual(merge_offers((first,), (second,)), (second,))
+        self.assertEqual(len(merge_offers((first,), (replace(second, address="проспект Победителей 12 к. 2"),))), 2)
+        run_search(self.organizer, self.trip.pk, demo=False, source_result=SearchResult((first, second)))
+        indexed = HousingIndexEntry.objects.get()
+        self.assertEqual(indexed.owner, self.organizer)
+        self.assertEqual(indexed.facts["max_guests"]["value"], 4)
+        self.assertNotIn("price", indexed.facts)
+        self.assertNotIn("availability", indexed.facts)
+        incomplete = replace(first, max_guests=None)
+        self.assertEqual(next(reuse_facts(self.organizer, (incomplete,))).max_guests, 4)
+        self.assertIsNone(next(reuse_facts(self.member, (incomplete,))).max_guests)
+
     def test_walking_result_is_separate_from_haversine_and_available_to_members(self):
         self.client.force_login(self.organizer)
         source = DEMO.read_bytes().replace(b"\ndemo,", b"\nmanual,")
@@ -201,7 +253,12 @@ class HousingFlowTests(TestCase):
         self.client.post(self.url("import"), {"file": upload})
         self.client.post(self.url("search"))
         run = SearchRun.objects.get()
+        with patch("accommodations.views.walking_diameter", return_value=345):
+            self.assertRedirects(self.client.post(self.url("comparison_walking", run.pk, 0)),
+                                 self.url("results", run.pk))
+        self.assertContains(self.client.get(self.url("results", run.pk)), "Пешком по HeiGIT — до 345 м.")
         self.assertRedirects(self.client.post(self.url("save", run.pk, 0)), self.url("housing"))
+        self.assertEqual(AccommodationPlan.objects.get().walking_max_m, 345)
         with patch("accommodations.views.walking_diameter", return_value=350):
             self.assertRedirects(self.client.post(self.url("walking")), self.url("housing"))
         plan = AccommodationPlan.objects.get()
@@ -210,6 +267,7 @@ class HousingFlowTests(TestCase):
         self.client.force_login(self.member)
         self.assertContains(self.client.get(self.url("housing")), "Пешком между объектами")
         self.assertEqual(self.client.post(self.url("walking")).status_code, 404)
+        self.assertEqual(self.client.post(self.url("comparison_walking", run.pk, 0)).status_code, 404)
 
     @override_settings(TRIPFORGE_OVERPASS_ENABLED=True)
     def test_online_results_pass_only_supported_records_to_engine(self):

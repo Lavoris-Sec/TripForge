@@ -1,5 +1,6 @@
 from dataclasses import fields
 
+from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
@@ -34,6 +35,11 @@ class SourceListing(models.Model):
     availability_from = models.DateField(null=True, blank=True)
     availability_to = models.DateField(null=True, blank=True)
     availability_checked_at = models.DateTimeField(null=True, blank=True)
+    max_guests = models.PositiveSmallIntegerField(null=True, blank=True)
+    sleeping_places = models.PositiveSmallIntegerField(null=True, blank=True)
+    included_guests = models.PositiveSmallIntegerField(null=True, blank=True)
+    extra_guest_price = models.DecimalField(max_digits=9, decimal_places=2, null=True, blank=True)
+    quote_scope = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
         indexes = [models.Index(fields=["trip", "city_key", "provenance"], name="listing_trip_city_provenance")]
@@ -59,6 +65,19 @@ class SearchRun(models.Model):
     plans = models.JSONField(default=list)
     source_diagnostics = models.JSONField(default=list, blank=True)
     source_references = models.JSONField(default=list, blank=True)
+    walking_distances = models.JSONField(default=dict, blank=True)
+
+
+class HousingIndexEntry(models.Model):
+    """Private, dated facts whose source permits reuse across the owner's trips."""
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    identity = models.CharField(max_length=64)
+    facts = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["owner", "identity"], name="housing_index_owner_identity")]
 
 
 class AccommodationPlan(models.Model):

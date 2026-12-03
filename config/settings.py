@@ -53,12 +53,16 @@ HEIGIT_API_KEY = os.environ.get('HEIGIT_API_KEY', '').strip()
 TRIPFORGE_OVERPASS_ENABLED = os.environ.get('TRIPFORGE_OVERPASS_ENABLED') == '1'
 TRIPFORGE_OVERPASS_INSTANCE = os.environ.get('TRIPFORGE_OVERPASS_INSTANCE') or 'private-coffee'
 TRIPFORGE_PHOTON_ENABLED = os.environ.get('TRIPFORGE_PHOTON_ENABLED') == '1'
+TRIPFORGE_ADDRESS_OVERPASS_INSTANCE = os.environ.get('TRIPFORGE_ADDRESS_OVERPASS_INSTANCE', 'dresel-europe').strip()
 TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
 BRAVE_SEARCH_API_KEY = os.environ.get('BRAVE_SEARCH_API_KEY', '').strip()
 TAVILY_API_KEY = os.environ.get('TAVILY_API_KEY', '').strip()
 GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '').strip()
 GEMINI_MODEL = os.environ.get('GEMINI_MODEL', '').strip() or 'gemini-3.1-flash-lite'
 TRIPFORGE_INTELLIGENCE_ENABLED = os.environ.get('TRIPFORGE_INTELLIGENCE_ENABLED') == '1'
+TRIPFORGE_HOUSING_INDEX_DOMAINS = frozenset(
+    part.strip().lower() for part in os.environ.get('TRIPFORGE_HOUSING_INDEX_DOMAINS', '').split(',') if part.strip()
+)
 
 
 def bounded_setting(name, default, ceiling):
