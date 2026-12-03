@@ -1,6 +1,11 @@
 # Структура проекта
 
 - `providers/tavily.py` — поисковые запросы, расход кредитов и кеш результатов.
+- `providers/exa.py`, `providers/serper.py` — дополнительные веб-поисковики с общим контрактом результата.
+- `providers/firecrawl.py` — извлечение текста отдельной разрешённой страницы и получение фактического остатка кредитов.
+- `providers/geoapify.py`, `providers/locationiq.py` — резервные адреса, подсказки, места и маршруты.
+- `providers/billing.py`, `core/admin.py`, `core/management/commands/provider_balance.py` — резервирование квот, панель администрирования и обновление остатка Firecrawl.
+- `trips/test_provider_fallbacks.py` — тесты поискового резерва, геокодирования, квот и формирования черновика.
 - `providers/gemini.py` и `providers/prompts.py` — клиент Gemini, системные инструкции и JSON Schema.
 - `providers/evidence.py` — проверка подтверждающих фрагментов и нормализация данных для расчёта.
 - `providers/dadata.py` и `trips/static/trips/address_suggestions.js` — серверный шлюз DaData и выбор подсказки в форме.

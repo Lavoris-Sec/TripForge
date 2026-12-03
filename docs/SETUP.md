@@ -104,3 +104,10 @@ docker compose exec web python manage.py createsuperuser
 При запуске вне Compose задайте `TRIPFORGE_DB_ENGINE=postgresql` и переменные `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, при необходимости `POSTGRES_HOST` и `POSTGRES_PORT`. Пустой `TRIPFORGE_DB_ENGINE` выбирает SQLite.
 
 Для HTTPS-развёртывания задайте `DJANGO_DEBUG=0`, допустимые хосты, TLS и срок HSTS. Если обратный прокси перезаписывает `X-Forwarded-Proto`, можно включить `DJANGO_TRUST_PROXY_SSL_HEADER=1`. Ключи `DJANGO_HSTS_INCLUDE_SUBDOMAINS` и `DJANGO_HSTS_PRELOAD` включаются только после подготовки домена и поддоменов. Перед запуском прогоните `manage.py check --deploy` с параметрами целевой среды.
+## Дополнительные API поиска
+
+Локальный `.env` принимает `EXA_API_KEY`, `SERPER_API_KEY`, `FIRECRAWL_API_KEY`, `GEOAPIFY_API_KEY` и `LOCATIONIQ_API_KEY`. В `.env.example` оставлены пустые значения. После изменений перезапустите Django.
+
+Для извлечения Firecrawl параметр `TRIPFORGE_FIRECRAWL_DOMAINS` принимает точные домены через запятую. Укажите только площадки, на которых разрешено автоматическое извлечение конкретных страниц. Без списка Firecrawl доступен для проверки баланса, а извлечение карточек выключено.
+
+Панель «Состояние интеграций» в Django Admin показывает настройку, локальную квоту, число запросов и ошибок, последнюю проверку и паузу каждого нового сервиса. Запуск `python manage.py provider_balance` обновляет фактический остаток Firecrawl. Подсказки DaData включаются своим ключом, Geoapify подхватывает запрос при отсутствии подходящей подсказки.
