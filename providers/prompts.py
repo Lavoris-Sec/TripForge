@@ -66,3 +66,30 @@ def search_prompt(criteria, hits):
             for hit, topics in hits
         ],
     }, SEARCH_SCHEMA
+
+
+MANUAL_TOPICS = {
+    "housing": "Найди конкретные предложения жилья с вместимостью и тарифом в BYN.",
+    "price": "Уточни цену, период оплаты и число гостей, на которых рассчитан тариф.",
+    "coordinates": "Найди полный адрес и явные координаты объекта в первоисточнике.",
+    "activities": "Найди места для посещения и проверь опубликованное время работы.",
+    "deals": "Найди предложения со сроком действия, который покрывает даты поездки.",
+}
+
+
+def manual_search_prompt(criteria, topic, counts, known_links):
+    task = {
+        "задача": MANUAL_TOPICS[topic], "город": criteria.city, "заезд": criteria.check_in.isoformat(),
+        "выезд": criteria.check_out.isoformat(), "гостей": criteria.guests, "уже найдено": counts,
+        "известные публичные карточки": known_links,
+    }
+    return task, (
+        "Верни JSON с массивом items. Поля каждой записи: kind (housing, place, deal), url (ссылка на "
+        "первоисточник), title, address, quote (дословный фрагмент первоисточника), "
+        "hours (ежедневные часы HH:MM–HH:MM), valid_until (YYYY-MM-DD), latitude, longitude. "
+        "Для жилья включи в quote город, тариф BYN, период оплаты и вместимость. Для мест включи город "
+        "и опубликованные часы, для скидок срок действия. Неизвестные поля оставь null. "
+        "Координаты бери только из первоисточника, сохраняй порядок широта, долгота. "
+        "Для уточнения уже известного объявления укажи kind=coordinates, ту же ссылку, "
+        "точный адрес и дословный фрагмент с адресом и парой координат."
+    )

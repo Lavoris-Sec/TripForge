@@ -19,6 +19,7 @@ from providers import evidence, gemini, prompts, tavily
 from providers.address import AddressResolver, _address_parts
 from providers.contracts import Availability, Diagnostic, SearchResult
 from providers.exchange import rub_rate
+from providers.fallback import FallbackManager
 
 from .models import PipelineRun
 
@@ -249,7 +250,8 @@ def _restored_cards(seed, fresh):
         }
 
 
-def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, continuation=False, seed=()):
+def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, continuation=False, seed=(),
+             seek_activities=True, seek_housing=True):
     if not settings.TRIPFORGE_INTELLIGENCE_ENABLED:
         return Discoveries(SearchResult(), cards=tuple(_restored_cards(seed, ())))
     if not settings.TAVILY_API_KEY:
@@ -293,6 +295,8 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
         if blocked:
             return
         topic, request, domains, prefer = step
+        if topic == "housing" and not seek_housing:
+            return
         try:
             found = tavily.search(trip.pk, request, domains=domains, prefer_domains=prefer,
                                   depth=depth, country=country, usage=usage,
@@ -307,16 +311,19 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
             if len(hit.text) > len(previous.text):
                 previous = hit
             hits[key] = (previous, topics | {topic})
+        return bool(found)
 
     def enrich(cards, *, include_catalog=False):
         nonlocal blocked
         if blocked:
             return
         addresses = {card["url"]: card for card in cards}
+        missing_facts = {"цена", "тариф в BYN", "период оплаты", "тариф для выбранных дат", "вместимость",
+                         "адрес", "сборы", "точные координаты для расчёта расстояния", "доступность на даты"}
         candidates = [
             (key, hit) for key, (hit, topics) in hits.items()
             if "housing" in topics and key not in extracted_ids and not evidence.is_catalog(hit)
-            and addresses[hit.url].get("classification") != "confirmed"
+            and (not hit.text or missing_facts.intersection(addresses[hit.url].get("missing", ())))
         ]
         candidates.sort(key=lambda pair: (
             pair[0] not in discovered_links,
@@ -355,7 +362,8 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
 
     primary, leisure, focused, dated, capacity = _queries(trip)
     query(primary)
-    query(leisure)
+    if seek_activities:
+        query(leisure)
     records, _, _, cards = unpack()
     plans = selection(records)
     for step in (focused, capacity, dated):
@@ -447,6 +455,14 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
         if not _enough(plans, mode, criteria.guests) and mode == PipelineRun.Mode.EXTENDED and usage.reserved < credit_limit:
             enrich(cards, include_catalog=not extracted_catalogs)
             unpack()
+            structure()
+            listings, places, deals, cards = _inspect(trip, criteria, hits, proposed, locator, rate, final=True)
+            plans = selection(listings)
+    if seek_activities and mode != PipelineRun.Mode.FAST and not deals and not blocked and usage.reserved < usage.max_credits:
+        supplement = FallbackManager(attempts=1, seconds=8)
+        offers = ("activities", f"{criteria.city} скидки акции срок действия до {criteria.check_out:%d.%m.%Y}",
+                  ("slivki.by", "relax.by"), True)
+        if supplement.attempt("deals", "Tavily", lambda: query(offers)):
             structure()
             listings, places, deals, cards = _inspect(trip, criteria, hits, proposed, locator, rate, final=True)
             plans = selection(listings)

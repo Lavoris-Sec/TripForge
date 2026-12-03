@@ -50,6 +50,10 @@ if os.environ.get('DJANGO_TRUST_PROXY_SSL_HEADER') == '1':
     # Enable only behind a proxy that replaces client-supplied forwarding headers.
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 HEIGIT_API_KEY = os.environ.get('HEIGIT_API_KEY', '').strip()
+DADATA_API_KEY = os.environ.get('DADATA_API_KEY', '').strip()
+NOMINATIM_ENABLED = os.environ.get('NOMINATIM_ENABLED') == '1'
+NOMINATIM_BASE_URL = os.environ.get('NOMINATIM_BASE_URL', '').strip()
+NOMINATIM_USER_AGENT = os.environ.get('NOMINATIM_USER_AGENT', '').strip()
 TRIPFORGE_OVERPASS_ENABLED = os.environ.get('TRIPFORGE_OVERPASS_ENABLED') == '1'
 TRIPFORGE_OVERPASS_INSTANCE = os.environ.get('TRIPFORGE_OVERPASS_INSTANCE') or 'private-coffee'
 TRIPFORGE_PHOTON_ENABLED = os.environ.get('TRIPFORGE_PHOTON_ENABLED') == '1'
@@ -78,6 +82,7 @@ def bounded_setting(name, default, ceiling):
 TRIPFORGE_SEARCH_MONTHLY_LIMIT = bounded_setting('TRIPFORGE_SEARCH_MONTHLY_LIMIT', 900, 1000)
 TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP = bounded_setting('TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP', 10, 10)
 TRIPFORGE_SEARCH_CONTINUATION_CREDITS = bounded_setting('TRIPFORGE_SEARCH_CONTINUATION_CREDITS', 4, 8)
+TRIPFORGE_DADATA_DAILY_LIMIT = bounded_setting('TRIPFORGE_DADATA_DAILY_LIMIT', 1000, 10000)
 
 try:
     TRIPFORGE_MAX_LODGINGS = int(os.environ.get('TRIPFORGE_MAX_LODGINGS') or '3')

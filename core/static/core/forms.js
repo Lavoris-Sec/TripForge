@@ -89,6 +89,7 @@ if (createForm) {
                 const validated = page.querySelector("form[data-trip-create]");
                 if (!validated) throw new Error("Missing validation details");
                 createForm.innerHTML = validated.innerHTML;
+                document.dispatchEvent(new Event("tripforge:form-replaced"));
                 createForm.querySelector(".errorlist")?.scrollIntoView();
                 resetPendingForms();
                 return;

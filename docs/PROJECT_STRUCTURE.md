@@ -3,6 +3,9 @@
 - `providers/tavily.py` — поисковые запросы, расход кредитов и кеш результатов.
 - `providers/gemini.py` и `providers/prompts.py` — клиент Gemini, системные инструкции и JSON Schema.
 - `providers/evidence.py` — проверка подтверждающих фрагментов и нормализация данных для расчёта.
+- `providers/dadata.py` и `trips/static/trips/address_suggestions.js` — серверный шлюз DaData и выбор подсказки в форме.
+- `providers/nominatim.py` и `providers/fallback.py` — проверка точек через разрешённый геокодер и бюджет резервных попыток.
+- `providers/manual_reserve.py` и `trips/reserve_views.py` — ручной импорт по первоисточникам и точечное обновление часов работы.
 - `trips/intelligence.py` — сценарии разбора описания и веб-поиска из конструктора.
 
 - `trips/pipeline.py` — оркестратор формирования черновика и сохранения этапов.

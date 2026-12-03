@@ -14,6 +14,7 @@ from accommodations.engine import haversine_m
 from .cities import city_point
 from .heigit import RoutingUnavailable, geocode, validate_coordinate
 from .http import ProviderResponseError, fetch_json
+from .fallback import FallbackManager
 from .overpass import _elements
 
 PHOTON_URL = "https://photon.komoot.io/api/"
@@ -290,6 +291,7 @@ class AddressResolver:
         self.catalog_streets = set()
         self.address_calls = 0
         self.attempted_aliases = {}
+        self.nominatim_used = False
 
     def prepare(self, listings):
         if self.catalog_rounds >= 3 or monotonic() < self.catalog_next or not settings.TRIPFORGE_PHOTON_ENABLED:
@@ -324,6 +326,17 @@ class AddressResolver:
             self.address_calls += 1
             self.attempted_aliases[key] = aliases
             self.attempted[key] = self._find(listing.address, listing.city)
+        if key in self.attempted and self.attempted[key] is None and not reserve and not self.nominatim_used:
+            from . import nominatim
+
+            if nominatim.enabled():
+                self.nominatim_used = True
+                fallback = FallbackManager(attempts=1, seconds=5)
+                point = fallback.attempt("housing_address", "Nominatim", lambda: nominatim.locate(
+                    listing.city, listing.address, is_address=True, matches_name=lambda name: False,
+                ))
+                if point:
+                    self.attempted[key] = (point[1], point[0], "Nominatim / OpenStreetMap")
         match = self.attempted.get(key)
         if match is None:
             return listing, None

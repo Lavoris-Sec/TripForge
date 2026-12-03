@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Ручной резерв поиска — {{ trip.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Ручной резерв поиска</h1>
+    <p><a href="{% url 'trips:detail' trip.pk %}">К путешествию</a></p>
+    <nav class="nav-links" aria-label="Что уточнить">
+        {% for value, label in topics %}<a href="?topic={{ value }}">{{ label }}</a>{% endfor %}
+    </nav>
+    <h2>{{ active_label }}</h2>
+    <p>Откройте Google AI Mode при необходимости. Сверьте предложенные сведения на страницах первоисточников.</p>
+    <p><a href="{{ google_url }}" rel="noreferrer">Открыть готовый запрос в Google AI Mode</a></p>
+    <details>
+        <summary>Текст запроса и формат ответа</summary>
+        <textarea readonly rows="10" aria-label="Готовый запрос">{{ prompt }}</textarea>
+    </details>
+    <p>Вставьте JSON, составленный по проверенным первоисточникам. Для каждой записи нужны ссылка и дословный фрагмент страницы.</p>
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_div }}
+        <button type="submit">Импортировать проверенные сведения</button>
+    </form>
+</section>
+{% endblock %}

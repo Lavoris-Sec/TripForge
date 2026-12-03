@@ -9,7 +9,7 @@ from django.forms.models import model_to_dict
 from django.utils import timezone
 
 from accommodations import housing_index, services as housing
-from accommodations.models import AccommodationPlan
+from accommodations.models import AccommodationPlan, SearchRun
 from collaboration.services import notify_trip
 from itineraries import services as routing
 from itineraries.models import Deal, ItineraryDay, ItineraryStop, Journey, Place
@@ -18,6 +18,7 @@ from providers.address import AddressResolver
 from providers.cities import city_point
 from providers.contracts import Diagnostic, SearchCriteria, SearchResult
 from providers.endpoints import exact_endpoint
+from providers.fallback import FallbackManager
 from providers.geonames import housing_references, place_references
 from providers.heigit import RoutingUnavailable, directions, geocode
 from providers.overpass import trip_discovery
@@ -115,11 +116,24 @@ def _discover(run, trip, criteria, coordinates, interests, *, continuation):
         return SearchResult(complete=False), [], intelligence.Discoveries(SearchResult())
     group = 5 <= criteria.guests <= 10
     locator = AddressResolver(locate=geocode, max_addresses=10 if group else 6, max_photon=5 if group else 2)
-    seed = housing_index.reusable_offers(trip) if continuation else ()
+    fallback = FallbackManager(attempts=4, seconds=12)
+    seed = housing_index.reusable_offers(trip)
+    saved_places = list(trip.places.all()[:30]) if continuation else []
+    saved_discounts = continuation and trip.deals.filter(valid_until__gte=trip.end_date).exists()
+    has_hours = bool(saved_places) and all(place.open_from and place.open_until for place in saved_places)
+    plan_exists = AccommodationPlan.objects.filter(trip=trip, demo=False, run__criteria=housing.criteria_snapshot(trip)).exists()
+    previous = SearchRun.objects.filter(trip=trip, demo=False).first() if continuation and plan_exists else None
+    ready = bool(previous and previous.criteria == housing.criteria_snapshot(trip) and sum(
+        snapshot["verified_availability"] and not snapshot["estimated_price"] and not snapshot["quote_expired"]
+        for snapshot in (housing.dated_snapshot(plan, timezone.now()) for plan in previous.plans)
+    ) >= intelligence.MODE_TARGETS[run.search_mode])
     web = intelligence.discover(trip, criteria, locator=locator, mode=run.search_mode, continuation=continuation,
-                                seed=seed)
+                                seed=seed, seek_activities=not (saved_discounts and has_hours), seek_housing=not ready)
     try:
-        result, sights = trip_discovery(criteria, coordinates, interests)
+        if ready and has_hours:
+            result, sights = SearchResult(), []
+        else:
+            result, sights = trip_discovery(criteria, coordinates, interests)
     except RoutingUnavailable as error:
         result = SearchResult(diagnostics=(Diagnostic("osm", "unavailable", str(error)),), complete=False)
         sights = []
@@ -128,25 +142,35 @@ def _discover(run, trip, criteria, coordinates, interests, *, continuation):
     for diagnostic in result.diagnostics:
         _step(run, "Поиск жилья", "ok" if diagnostic.code == "ok" else "warning",
               diagnostic.message, diagnostic.source)
-    if not result.records and not result.references:
-        references = housing_references(criteria.city, coordinates)
+    web_plans = web.stats.get("combinations")
+    if not plan_exists and (not result.records or web_plans == 0):
+        references = fallback.attempt("housing", "GeoNames", lambda: housing_references(criteria.city, coordinates)) or ()
+        references = tuple({item.source_url: item for item in (*result.references, *references)}.values())
         result = replace(
             result, references=references,
             diagnostics=(*result.diagnostics, Diagnostic("geonames", "snapshot", f"Объектов: {len(references)}.")),
         )
         _step(run, "Резервный поиск жилья", "warning",
               f"Справочных объектов без тарифов на даты поездки: {len(references)}.", "GeoNames")
-    if not sights:
-        sights = place_references(criteria.city, coordinates, interests=interests)
+    if not (sights or web.places or saved_places):
+        sights = fallback.attempt("activities", "GeoNames", lambda: place_references(
+            criteria.city, coordinates, interests=interests,
+        )) or []
         detail = f"Мест в локальной выгрузке: {len(sights)}."
         if not sights and interests.strip():
-            sights = place_references(criteria.city, coordinates)
+            sights = fallback.attempt("activities_unfiltered", "GeoNames", lambda: place_references(
+                criteria.city, coordinates,
+            )) or []
             detail = f"Совпадений с интересами нет. Других мест поблизости: {len(sights)}."
         _step(run, "Поиск мест", "warning", detail, "GeoNames")
     else:
         _step(run, "Поиск мест", "ok", f"Мест: {len(sights)}.", "OpenStreetMap")
-    _step(run, "Скидки", "ok" if web.deals else "warning",
-          f"Акций со сроком окончания не раньше даты выезда: {len(web.deals)}.", "Tavily")
+    _step(run, "Скидки", "ok" if web.deals or saved_discounts else "warning",
+          f"Новых акций со сроком окончания не раньше даты выезда: {len(web.deals)}.", "Tavily")
+    missing_new_hours = any(place.get("open_from") is None or place.get("open_until") is None
+                            for place in (*sights, *web.places))
+    if missing_new_hours or (saved_places and not has_hours):
+        _step(run, "Часы работы", "warning", "На карточке доступен отдельный запрос для проверки часов у источника.")
     return _geocode_housing(run, result, locator), [*sights, *web.places], web
 
 
@@ -202,8 +226,7 @@ def _schedule(trip, sights, interests, housing_total):
 
 
 @transaction.atomic
-def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web,
-           *, continuation=False):
+def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web):
     trip = lock_trip_for(user, run.trip_id, organizer=True).trip
     journey = Journey.objects.filter(trip=trip).first()
     run.refresh_from_db()
@@ -226,7 +249,7 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result,
     run.search_stats = web.stats
     for deal in web.deals:
         Deal.objects.get_or_create(trip=trip, source_url=deal["source_url"], defaults=deal)
-    run.housing_search = housing.run_search(user, trip.pk, demo=False, source_result=result, continuation=continuation)
+    run.housing_search = housing.run_search(user, trip.pk, demo=False, source_result=result, continuation=True)
     plan = AccommodationPlan.objects.filter(trip=trip).select_related("run").first()
     if plan is not None and (plan.demo or plan.run.criteria != housing.criteria_snapshot(trip)):
         plan = None
@@ -299,8 +322,7 @@ def generate(user, trip_id, *, mode=PipelineRun.Mode.BALANCED, continuation=Fals
         result, sights, web = _discover(run, trip, criteria, search_center, interests,
                                         continuation=continuation)
         route = _route(run, trip, journey, coordinates)
-        _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web,
-               continuation=continuation)
+        _store(run, user, trip_snapshot, journey_inputs, coordinates, route, result, sights, interests, web)
     except Exception:
         run.refresh_from_db()
         if run.status == PipelineRun.Status.RUNNING:

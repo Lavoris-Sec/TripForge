@@ -39,7 +39,19 @@ def lock_trip_for(user, trip_id, *, organizer=False):
 def create_trip(user, form):
     trip = form.save()
     TripMember.objects.create(trip=trip, user=user, role=TripRole.ORGANIZER)
+    save_verified_points(trip, form.verified_points)
     return trip
+
+
+def save_verified_points(trip, points):
+    if not points:
+        return
+    from itineraries.models import Journey
+
+    fields = {}
+    for role, (longitude, latitude) in points.items():
+        fields.update({f"{role}_latitude": latitude, f"{role}_longitude": longitude})
+    Journey.objects.update_or_create(trip=trip, defaults={"route": {}, **fields})
 
 
 def invitation_token(invitation):

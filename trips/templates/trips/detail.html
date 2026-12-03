@@ -49,6 +49,9 @@
         <p>Маршрут пока не рассчитан. Проверьте точки и повторите расчёт.</p>
     {% endif %}
     {% include "itineraries/map.html" with compact=True %}
+    {% if map_data.markers %}
+        <p><small>Картографические данные © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>.</small></p>
+    {% endif %}
     {% if organizer %}<a href="{% url 'itineraries:journey_edit' trip.pk %}">Уточнить точки на карте</a>{% endif %}
     <a href="{% url 'itineraries:journey' trip.pk %}">Открыть маршрут</a>
 </section>
@@ -93,6 +96,9 @@
     {% endif %}
     {% if housing_run %}<p><a href="{% url 'accommodations:results' trip.pk housing_run.pk %}">Предложения и источники жилья</a></p>{% endif %}
     <p><a href="{% url 'accommodations:housing' trip.pk %}">Управление жильём</a>{% if organizer %} · <a href="{% url 'accommodations:offer' trip.pk %}">Добавить предложение</a>{% endif %}</p>
+    {% if organizer and trip.search_city and not trip.is_demo %}
+        <p><a href="{% url 'trips:manual_reserve' trip.pk %}">Дополнительный ручной поиск и импорт</a></p>
+    {% endif %}
 </section>
 <section class="panel" id="leisure">
     <h2>Места и развлечения</h2>
@@ -113,6 +119,11 @@
         {% endfor %}</ul>
     {% else %}<p>Скидок с подтверждённым сроком на даты поездки пока нет.</p>{% endif %}
     <a href="{% url 'itineraries:activities' trip.pk %}">Все места и скидки</a>
+    {% if organizer and places and not trip.is_demo %}
+        <form method="post" action="{% url 'trips:refresh_hours' trip.pk %}">
+            {% csrf_token %}<button class="link-button" type="submit">Уточнить неизвестные часы работы</button>
+        </form>
+    {% endif %}
 </section>
 <section class="panel" id="schedule">
     <h2>План по дням</h2>

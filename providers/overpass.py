@@ -141,6 +141,18 @@ def nearby_sights(longitude=None, latitude=None, *, city=None, interests=""):
     return _sight_records(elements)
 
 
+def known_opening_hours(identifiers):
+    """Request only predefined OSM objects that are missing hours in the draft."""
+    wanted = {value for value in identifiers[:3] if isinstance(value, str)
+              and re.fullmatch(r"(?:node|way|relation)/[1-9][0-9]{0,15}", value)}
+    if not wanted or not settings.TRIPFORGE_OVERPASS_ENABLED:
+        return {}
+    selects = "".join(f"{kind}(id:{identifier});" for kind, identifier in (item.split("/") for item in sorted(wanted)))
+    rows, _ = _elements(f"[out:json][timeout:4];({selects});out center;")
+    return {entry["external_id"]: (entry["open_from"], entry["open_until"])
+            for entry in _sight_records(rows) if entry["external_id"] in wanted and "open_from" in entry}
+
+
 def trip_discovery(criteria, coordinates, interests):
     """Fetch housing and places in one Overpass call under the provider cooldown."""
     sights, housing = [], []

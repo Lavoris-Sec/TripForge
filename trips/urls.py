@@ -1,15 +1,19 @@
 from django.urls import path
 
 from . import views
+from .reserve_views import ManualReserveView, refresh_hours
 
 app_name = "trips"
 urlpatterns = [
     path("", views.TripListView.as_view(), name="list"),
     path("new/", views.TripCreateView.as_view(), name="create"),
     path("new/describe/", views.TripDescriptionView.as_view(), name="describe"),
+    path("address-suggestions/", views.address_suggestions, name="address_suggestions"),
     path("<int:pk>/", views.trip_detail, name="detail"),
     path("<int:pk>/generate/", views.generate_trip, name="generate"),
     path("<int:pk>/generate/status/", views.pipeline_status, name="pipeline_status"),
+    path("<int:pk>/reserve/", ManualReserveView.as_view(), name="manual_reserve"),
+    path("<int:pk>/places/hours/", refresh_hours, name="refresh_hours"),
     path("<int:pk>/edit/", views.TripUpdateView.as_view(), name="edit"),
     path("<int:pk>/delete/", views.TripDeleteView.as_view(), name="delete"),
     path("<int:pk>/preference/", views.PreferenceView.as_view(), name="preference"),

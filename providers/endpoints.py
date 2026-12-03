@@ -1,5 +1,6 @@
 """Verify an address or named destination separately from its search city."""
 
+import json
 import re
 import unicodedata
 
@@ -11,7 +12,9 @@ from .address import (
     _address_parts, _catalog_aliases, _city_bounds, _city_matches, _photon_features, _same_address, photon_address,
 )
 from .cities import city_point
+from .fallback import FallbackManager
 from .heigit import RoutingUnavailable, geocode, validate_coordinate
+from . import nominatim
 from .overpass import _elements
 
 _STREET = re.compile(r"\b(?:ул(?:ица|\.)|вул(?:іца|\.)|проспект|праспект|пр-т|пер(?:еулок|\.)|завулак|площадь|плошча)\b", re.I)
@@ -34,9 +37,10 @@ def _matches_name(expected, actual):
 
 
 def _named_osm(city, label, words):
-    """Verify a mapped venue by its complete name and its explicit city tag."""
+    """Verify a mapped venue inside the administrative area of its search city."""
     instance = settings.TRIPFORGE_ADDRESS_OVERPASS_INSTANCE
-    if not city_point(city) or not instance:
+    center = city_point(city)
+    if not center or not instance:
         return []
     west, south, east, north = _city_bounds(city)
     bbox = f"({south:.5f},{west:.5f},{north:.5f},{east:.5f})"
@@ -48,9 +52,16 @@ def _named_osm(city, label, words):
         if len(token) < 4:
             return []
         pattern = re.escape(token).replace("и", "[иі]")
-    query = "[out:json][timeout:5];(" + "".join(
-        f'nwr["{key}"~"{pattern}",i]["addr:city"][!highway]{bbox};' for key in ("name", "name:ru", "name:be")
-    ) + ");out center 30;"
+    city_value = json.dumps(city, ensure_ascii=False)
+    areas = "".join(f'area.containing["boundary"="administrative"]["{key}"={city_value}];'
+                    for key in ("name", "name:ru", "name:be"))
+    selectors = "".join(f'nwr(area.city)["{key}"~"{pattern}",i][!highway]{bbox};'
+                        for key in ("name", "name:ru", "name:be"))
+    # Also accept an explicit city tag if a small settlement has no administrative polygon.
+    explicit = "".join(f'nwr["{key}"~"{pattern}",i]["addr:city"][!highway]{bbox};'
+                       for key in ("name", "name:ru", "name:be"))
+    lon, lat = center
+    query = f"[out:json][timeout:5];is_in({lat},{lon})->.containing;({areas})->.city;({selectors}{explicit});out center 30;"
     try:
         rows, _ = _elements(query, instance=instance, cooldown=3)
     except RoutingUnavailable:
@@ -61,7 +72,9 @@ def _named_osm(city, label, words):
     for row in rows:
         try:
             tags = row["tags"]
-            if not _city_matches(city, tags["addr:city"]) or not any(
+            locality = tags.get("addr:city")
+            # Only the administrative-area branch can return objects without an explicit city.
+            if (locality and not _city_matches(city, locality)) or not any(
                 _matches_name(label, tags.get(key, "")) for key in ("name", "name:ru", "name:be")
             ):
                 continue
@@ -72,34 +85,7 @@ def _named_osm(city, label, words):
     return points
 
 
-def exact_endpoint(city, label, locate=geocode):
-    """Return coordinates only when the provider identifies the requested point."""
-    if not city or not label:
-        return None
-    words = _words(label)
-    if not words:
-        return None
-    house, street = _address_parts(label, city)
-    is_address = bool(house and street and words[0] not in _INSTITUTION
-                      and (_STREET.search(label) or not re.search(r"№|\b(?:вокзал|отель|музей)\b", label, re.I)))
-    try:
-        match = locate(f"{label}, {city}", **({"address_only": True} if is_address else {}))
-    except RoutingUnavailable:
-        match = None
-    if match:
-        found = match.get("label", "")
-        parts = found.split(",")
-        if (_same_address(house, street, found, city) if is_address else
-                _matches_name(label, parts[0]) and any(_city_matches(city, part.strip()) for part in parts[1:])):
-            return [match["longitude"], match["latitude"]], "HeiGIT"
-    if not settings.TRIPFORGE_PHOTON_ENABLED:
-        return None
-    if is_address:
-        _catalog_aliases(city, [frozenset(street)])
-        match = photon_address(label, city)
-        if match:
-            return [match[1], match[0]], "Photon / OpenStreetMap"
-        return None
+def _named_photon(city, label, words):
     center = city_point(city)
     params = {"q": f"{' '.join(words) if words[0] in _INSTITUTION else label}, {city}", "countrycode": "BY", "limit": 8}
     if center:
@@ -115,11 +101,59 @@ def exact_endpoint(city, label, locate=geocode):
                 points.append(validate_coordinate(feature["geometry"]["coordinates"]))
         except (KeyError, TypeError, ValueError):
             continue
-    source = "Photon / OpenStreetMap"
-    if not points:
-        points = _named_osm(city, label, words)
-        source = "OpenStreetMap / Overpass"
+    return points
+
+
+def _unique_point(points):
     if points and all(haversine_m(points[0][::-1], point[::-1]) <= 100 for point in points):
         lon, lat = points[0]
-        return [round(lon, 6), round(lat, 6)], source
+        return [round(lon, 6), round(lat, 6)]
+    return None
+
+
+def exact_endpoint(city, label, locate=geocode):
+    """Resolve a single user-selected endpoint; city centres never fill missing points."""
+    words = _words(label or "")
+    if not city or not words:
+        return None
+    house, street = _address_parts(label, city)
+    is_address = bool(house and street and words[0] not in _INSTITUTION
+                      and (_STREET.search(label) or not re.search(r"№|\b(?:вокзал|отель|музей)\b", label, re.I)))
+    fallback = FallbackManager(attempts=4, seconds=17)
+
+    def heigit_point():
+        match = locate(f"{label}, {city}", **({"address_only": True} if is_address else {}))
+        if not isinstance(match, dict):
+            return None
+        found = match.get("label", "")
+        parts = found.split(",")
+        if (_same_address(house, street, found, city) if is_address else
+                _matches_name(label, parts[0]) and any(_city_matches(city, part.strip()) for part in parts[1:])):
+            return [match["longitude"], match["latitude"]]
+        return None
+
+    def photon_point():
+        if is_address:
+            _catalog_aliases(city, [frozenset(street)])
+            match = photon_address(label, city)
+            return [match[1], match[0]] if match else None
+        return _unique_point(_named_photon(city, label, words))
+
+    point = fallback.attempt("point", "HeiGIT", heigit_point, errors=(RoutingUnavailable,))
+    if point:
+        return point, "HeiGIT"
+    if settings.TRIPFORGE_PHOTON_ENABLED:
+        point = fallback.attempt("point", "Photon", photon_point)
+        if point:
+            return point, "Photon / OpenStreetMap"
+    if not is_address and (settings.TRIPFORGE_PHOTON_ENABLED or settings.TRIPFORGE_OVERPASS_ENABLED):
+        point = fallback.attempt("point", "Overpass", lambda: _unique_point(_named_osm(city, label, words)))
+        if point:
+            return point, "OpenStreetMap / Overpass"
+    if nominatim.enabled():
+        point = fallback.attempt("point", "Nominatim", lambda: nominatim.locate(
+            city, label, is_address=is_address, matches_name=lambda name: _matches_name(label, name),
+        ))
+        if point:
+            return point, "Nominatim / OpenStreetMap"
     return None

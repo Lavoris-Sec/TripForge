@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% load static %}
+{% block head %}<script defer src="{% static 'trips/address_suggestions.js' %}"></script>{% endblock %}
 {% block title %}{% if object %}Редактирование{% else %}Новая поездка{% endif %} — TripForge{% endblock %}
 {% block content %}
 <section class="panel form-panel">

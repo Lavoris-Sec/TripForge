@@ -3,6 +3,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
 from django.db.models import Prefetch
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse_lazy
 from django.utils import timezone
@@ -19,6 +20,7 @@ from collaboration.services import notify_trip
 from itineraries import services as routing
 from itineraries.models import ItineraryStop, Journey
 from providers.gemini import GeminiUnavailable
+from providers import dadata
 
 from . import intelligence, pipeline, services
 from .forms import HousingModeForm, PreferenceForm, TripDescriptionForm, TripForm
@@ -36,6 +38,9 @@ class TripListView(LoginRequiredMixin, ListView):
 class TripCreateView(LoginRequiredMixin, FormView):
     template_name = "trips/form.html"
     form_class = TripForm
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), "user": self.request.user}
 
     def get_context_data(self, **kwargs):
         return super().get_context_data(mode_form=HousingModeForm(self.request.POST or None), **kwargs)
@@ -84,6 +89,9 @@ class TripUpdateView(LoginRequiredMixin, OrganizerTripMixin, UpdateView):
     form_class = TripForm
     http_method_names = ["get", "post", "head", "options"]
 
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), "user": self.request.user}
+
     def form_valid(self, form):
         response = super().form_valid(form)
         changed_roles = [role for role in ("origin", "destination")
@@ -91,6 +99,7 @@ class TripUpdateView(LoginRequiredMixin, OrganizerTripMixin, UpdateView):
         if changed_roles:
             updates = {f"{role}_{axis}": None for role in changed_roles for axis in ("latitude", "longitude")}
             Journey.objects.filter(trip=self.object).update(route={}, **updates)
+        services.save_verified_points(self.object, form.verified_points)
         if form.has_changed():
             notify_trip(self.object, "Параметры поездки изменены.", actor=self.request.user)
         return response
@@ -185,6 +194,21 @@ def generate_trip(request, pk):
     except ValueError as error:
         messages.warning(request, str(error))
     return redirect("trips:detail", pk=pk)
+
+
+@never_cache
+@login_required
+@require_POST
+def address_suggestions(request):
+    if selection := request.POST.get("selection"):
+        if len(selection) > 2048:
+            return JsonResponse({"point": None}, status=400)
+        return JsonResponse({"point": dadata.confirm(selection, request.user.pk)})
+    query = " ".join(request.POST.get("q", "").split())
+    city = " ".join(request.POST.get("city", "").split())
+    if not 3 <= len(query) <= 180 or len(city) > 100 or any(char in query + city for char in "<>"):
+        return JsonResponse({"items": []})
+    return JsonResponse({"items": dadata.suggestions(query, city, request.user.pk)})
 
 
 @login_required

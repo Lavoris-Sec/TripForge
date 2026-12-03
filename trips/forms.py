@@ -1,15 +1,20 @@
 from decimal import Decimal
 
 from django import forms
+from django.conf import settings
+from django.urls import reverse
 from django.utils import timezone
 
 from core.form_fields import CalendarDateField
 from providers.cities import split_endpoint
+from providers.dadata import selected_point
 
 from .models import HOUSING_CHOICES, BudgetMode, PipelineRun, Preference, Trip
 
 
 class TripForm(forms.ModelForm):
+    origin_choice = forms.CharField(required=False, widget=forms.HiddenInput, max_length=2048)
+    destination_choice = forms.CharField(required=False, widget=forms.HiddenInput, max_length=2048)
     start_date = CalendarDateField(label="Дата заезда")
     end_date = CalendarDateField(label="Дата выезда")
     max_distance_m = forms.IntegerField(
@@ -36,8 +41,10 @@ class TripForm(forms.ModelForm):
             "interests": forms.Textarea(attrs={"rows": 3}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.user = user
+        self.verified_points = {}
         if self.instance._state.adding:
             today = timezone.localdate().isoformat()
             self.fields["start_date"].widget.attrs["min"] = today
@@ -49,6 +56,13 @@ class TripForm(forms.ModelForm):
                 city, point = self.instance.endpoint(role)
                 self.initial[role] = city
                 self.initial[f"{role}_point"] = point
+            if settings.DADATA_API_KEY:
+                url = reverse("trips:address_suggestions")
+                self.fields[role].widget.attrs["data-suggest-url"] = url
+                self.fields[f"{role}_point"].widget.attrs.update({
+                    "data-suggest-url": url, "data-suggest-city": self[role].id_for_label,
+                    "data-suggest-choice": self[f"{role}_choice"].id_for_label,
+                })
 
     def clean(self):
         data = super().clean()
@@ -66,6 +80,11 @@ class TripForm(forms.ModelForm):
                 data[role] = city
             if point_field not in self.errors:
                 data[point_field] = point
+            token = data.get(f"{role}_choice")
+            if self.user and token and role in data and point_field in data:
+                coordinates = selected_point(token, self.user.pk, city, point)
+                if coordinates is not None:
+                    self.verified_points[role] = coordinates
         start, end = data.get("start_date"), data.get("end_date")
         if start is not None and self.instance._state.adding and start < timezone.localdate():
             self.add_error("start_date", "Для новой поездки дата начала должна быть сегодня или позже.")

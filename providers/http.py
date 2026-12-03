@@ -1,10 +1,13 @@
 """Bounded JSON transport for configured provider endpoints."""
 
 import json
+from contextvars import ContextVar
+from time import monotonic
 
 import httpx
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+provider_deadline = ContextVar("provider_deadline", default=None)
 
 
 class ProviderResponseError(Exception):
@@ -18,6 +21,12 @@ class ProviderResponseError(Exception):
 
 
 def fetch_json(method, url, *, timeout, params=None, headers=None, form=None, payload=None, retries=1):
+    deadline = provider_deadline.get()
+    if deadline is not None:
+        timeout = min(timeout, deadline - monotonic())
+        retries = 0
+        if timeout <= 0:
+            raise ProviderResponseError(reason="timeout")
     try:
         transport = httpx.HTTPTransport(retries=retries)
         with httpx.Client(transport=transport, timeout=timeout, follow_redirects=False) as client:
@@ -25,6 +34,8 @@ def fetch_json(method, url, *, timeout, params=None, headers=None, form=None, pa
                 response.raise_for_status()
                 content = bytearray()
                 for chunk in response.iter_bytes(chunk_size=65536):
+                    if deadline is not None and monotonic() >= deadline:
+                        raise ProviderResponseError(reason="timeout")
                     if len(content) + len(chunk) > MAX_RESPONSE_BYTES:
                         raise ProviderResponseError
                     content.extend(chunk)
