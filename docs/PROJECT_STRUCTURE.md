@@ -12,6 +12,9 @@
 - `providers/nominatim.py` и `providers/fallback.py` — проверка точек через разрешённый геокодер и бюджет резервных попыток.
 - `providers/manual_reserve.py` и `trips/reserve_views.py` — ручной импорт по первоисточникам и точечное обновление часов работы.
 - `trips/intelligence.py` — сценарии разбора описания и веб-поиска из конструктора.
+- `itineraries/planning.py` — события дороги и проживания, интервалы для планировщика и оценки топлива и питания.
+- `accommodations/presentation.py`, `providers/names.py`, `providers/photos.py` — подготовка карточек и проверка разрешённых ссылок на фото.
+- `core/templatetags/journey_units.py` — форматирование метров и секунд для интерфейса.
 
 - `trips/pipeline.py` — оркестратор формирования черновика и сохранения этапов.
 - `trips/test_pipeline.py` — интеграционные тесты HTTP-формы, подбора, частичного результата и прав доступа.
