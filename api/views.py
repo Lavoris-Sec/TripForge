@@ -4,13 +4,14 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Subquery
 from django.shortcuts import get_object_or_404
 from django.utils.cache import add_never_cache_headers
+from django.utils import timezone
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accommodations.models import AccommodationPlan
-from accommodations.services import criteria_snapshot
+from accommodations.services import criteria_snapshot, saved_snapshot
 from collaboration.calculations import equal_shares
 from collaboration.models import Expense
 from collaboration.services import cast_vote, record_expense
@@ -69,10 +70,13 @@ class HousingPlanView(TripScoped, APIView):
         plan = get_object_or_404(
             AccommodationPlan.objects.select_related("run").prefetch_related("items"), trip=self.trip,
         )
-        return Response({
-            **data.AccommodationPlanSerializer(plan).data,
-            "stale": plan.run.criteria != criteria_snapshot(self.trip),
-        })
+        state = saved_snapshot(plan, timezone.now())
+        serialized = data.AccommodationPlanSerializer(plan).data
+        for item, refreshed in zip(serialized["items"], state["items"], strict=True):
+            item["snapshot"] = refreshed
+        return Response({**serialized, "stale": plan.run.criteria != criteria_snapshot(self.trip),
+                         "estimated_price": state["estimated_price"],
+                         "verified_availability": state["verified_availability"], "quote_expired": state["quote_expired"]})
 
 
 class ItineraryView(TripScoped, generics.ListAPIView):

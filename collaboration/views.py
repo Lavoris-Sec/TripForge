@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -13,14 +11,15 @@ from django.views.decorators.http import require_POST, require_safe
 from django.views.generic import FormView
 
 from accommodations.models import AccommodationPlan
-from accommodations.services import criteria_snapshot
-from itineraries.models import Journey
+from accommodations.services import criteria_snapshot, saved_snapshot
+from itineraries.models import ItineraryStop, Journey
 from itineraries.planning import estimates
 from itineraries.services import journey_route
 from trips.models import MemberStatus, TripRole
 from trips.services import lock_trip_for, trip_membership
 
 from . import services
+from .calculations import budget_breakdown
 from .forms import BudgetForm, ExpenseForm, PollForm, VoteForm
 from .models import BudgetLine, Category, Expense, Notification, Poll, PollOption, Vote
 
@@ -39,11 +38,17 @@ def budget(request, trip_id):
     if housing and housing.run.criteria != criteria_snapshot(trip):
         housing = None
     estimate = estimates(trip, journey_route(trip, Journey.objects.filter(trip=trip).first()))
+    activities = ItineraryStop.objects.filter(day__trip=trip, day__date__range=(trip.start_date, trip.end_date))
+    visit_total = activities.aggregate(total=Sum("place__cost"))["total"]
+    breakdown = budget_breakdown(trip.total_budget, trip.planned_guests, Category.choices, amounts, {
+        Category.HOUSING: housing.total if housing else None, Category.ACTIVITIES: visit_total,
+        Category.TRANSPORT: estimate["fuel"], Category.FOOD: estimate["food"],
+    }, actual)
     return render(request, "collaboration/budget.html", {
         "trip": trip, "organizer": membership.role == TripRole.ORGANIZER,
-        "categories": [(label, amounts.get(value), actual.get(value, Decimal(0))) for value, label in Category.choices],
-        "planned": sum(amounts.values(), Decimal(0)), "actual": sum(actual.values(), Decimal(0)),
+        **breakdown,
         "housing": housing,
+        "housing_state": saved_snapshot(housing, timezone.now()) if housing else None,
         **{f"estimate_{key}": value for key, value in estimate.items()},
     })
 

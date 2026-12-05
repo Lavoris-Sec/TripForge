@@ -144,6 +144,13 @@ def dated_snapshot(snapshot, now):
     return plan
 
 
+def saved_snapshot(plan, now):
+    return dated_snapshot({
+        "estimated_price": plan.estimated_price, "verified_availability": plan.verified_availability,
+        "items": [{**item.snapshot, "cost": str(item.cost), "guests": item.guests} for item in plan.items.all()],
+    }, now)
+
+
 @transaction.atomic
 def run_search(user, trip_id, *, demo, source_result=None, expected_criteria=None, expected_coordinates=None,
                continuation=False):

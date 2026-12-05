@@ -9,13 +9,14 @@
         <h2>Сохранённый план</h2>
         {% if plan.demo %}<p>Демонстрационные данные</p>{% endif %}
         {% if stale_plan %}<p>Параметры поездки изменились. Выполните новый подбор.</p>{% endif %}
-        <p>{{ plan.total }} BYN{% if plan.estimated_price %}, предварительная стоимость{% endif %}</p>
+        <p>{{ plan.total }} BYN{% if housing_state.estimated_price %}, предварительная стоимость{% endif %}</p>
+        {% if housing_state.quote_expired %}<p>Сохранённый тариф устарел. Продолжите поиск для пересчёта.</p>{% endif %}
         {% if plan.diameter_m %}<p>Между объектами — до {{ plan.diameter_m|distance_km }} по прямой.</p>{% endif %}
         {% if plan.walking_max_m != None %}
             <p>Пешком между объектами — до {{ plan.walking_max_m|distance_km }} по данным HeiGIT.
                 {% if plan.walking_max_m > trip.max_distance_m %}Это больше заданного предела.{% endif %}</p>
         {% endif %}
-        {% if not plan.verified_availability %}<p>Доступность требует проверки у источника.</p>{% endif %}
+        {% if not housing_state.verified_availability %}<p>Доступность требует проверки у источника.</p>{% endif %}
         <ul class="list-grid">
             {% for item in housing_cards %}
                 <li>{% include "accommodations/card.html" %}</li>

@@ -38,15 +38,14 @@ def housing(request, trip_id):
     offers = Paginator(trip.source_listings.order_by("-fetched_at", "pk"), 25).get_page(request.GET.get("page"))
     stale = plan is not None and plan.run.criteria != services.criteria_snapshot(trip)
     cards = []
+    snapshot = None
     if plan:
-        rows = [{**item.snapshot, "cost": str(item.cost), "guests": item.guests} for item in plan.items.all()]
-        snapshot = services.dated_snapshot({"items": rows, "estimated_price": plan.estimated_price,
-                                           "verified_availability": plan.verified_availability}, timezone.now())
+        snapshot = services.saved_snapshot(plan, timezone.now())
         cards = plan_cards(snapshot["items"], trip, criteria=plan.run.criteria)
     return render(request, "accommodations/housing.html", {
         "trip": trip, "organizer": membership.role == TripRole.ORGANIZER,
         "offers": offers, "search_form": HousingSearchForm(),
-        "plan": plan, "stale_plan": stale, "housing_cards": cards,
+        "plan": plan, "stale_plan": stale, "housing_cards": cards, "housing_state": snapshot,
         "can_walk": plan is not None and not plan.demo and not stale and bool(services.walking_points(plan)),
         "last_run": trip.housing_searches.order_by("-pk").first(),
         "online_enabled": not trip.is_demo,

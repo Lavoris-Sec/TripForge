@@ -89,6 +89,10 @@ button[aria-disabled="true"] { opacity: .7; cursor: progress; }
 .trip-sections > .panel { min-width: 0; scroll-margin-top: 1rem; }
 .trip-budget { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .5rem; }
 .trip-budget dd { margin: 0; text-align: end; }
+.budget-chart { table-layout: fixed; }
+.budget-chart meter { display: block; width: 100%; margin-top: .2rem; }
+.budget-target::-webkit-meter-optimum-value { background: #928044; }
+.budget-target::-moz-meter-bar { background: #928044; }
 .trip-diagnostics summary, #schedule summary { cursor: pointer; }
 .trip-diagnostics blockquote { margin-inline: 1rem 0; overflow-wrap: anywhere; }
 .trip-summary [aria-live]:empty { display: none; }

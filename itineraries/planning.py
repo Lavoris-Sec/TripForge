@@ -8,6 +8,8 @@ from django.utils.timezone import localtime
 
 from trips.models import Transport
 
+HANDOVER_MINUTES = 30
+
 
 def estimates(trip, route):
     distance = trip.fuel_distance_km
@@ -39,7 +41,7 @@ def logistics(trip, day, route, journey, *, housing):
         if isinstance(start, time):
             start = datetime.combine(date, start)
         if end is None:
-            end = start + timedelta(minutes=30)
+            end = start + timedelta(minutes=HANDOVER_MINUTES)
         today = datetime.combine(date, time.min)
         tomorrow = today + timedelta(days=1)
         if start < tomorrow and end > today:
@@ -57,6 +59,8 @@ def logistics(trip, day, route, journey, *, housing):
         elif departure.date() == date:
             events.append({"label": "Отправление · время прибытия требует уточнения", "start": departure.time(),
                            "blocked": (0, 0)})
+    elif arrival:
+        add("До прибытия в город", datetime.combine(trip.start_date, time.min), arrival)
     if arrival and arrival.date() == date:
         events.append({"label": "Прибытие", "start": arrival.time(), "blocked": (0, 0)})
     if date == trip.start_date and housing and trip.check_in_time:
@@ -71,8 +75,7 @@ def logistics(trip, day, route, journey, *, housing):
             add("Выселение", trip.check_out_time)
         if trip.return_time:
             start = datetime.combine(date, trip.return_time)
-            add("Обратная дорога", start, start + duration if trip.fuel_round_trip and duration else
-                datetime.combine(date + timedelta(days=1), time.min))
+            add("Обратная дорога", start, datetime.combine(date + timedelta(days=1), time.min))
     lunch = (13 * 60, 14 * 60)
     if day.start_time <= time(13) and day.end_time >= time(14) and not any(
         event["blocked"][0] < lunch[1] and event["blocked"][1] > lunch[0] for event in events

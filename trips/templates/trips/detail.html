@@ -66,8 +66,10 @@
                 <li>{% include "accommodations/card.html" %}</li>
             {% endfor %}
         </ul>
-        <p>Всего {{ housing_plan.total }} BYN{% if housing_plan.estimated_price %} · предварительная стоимость{% endif %}.
-            {% if not housing_plan.verified_availability %}Доступность уточняется у источника.{% endif %}</p>
+        <p>Всего {{ housing_plan.total }} BYN{% if housing_state.estimated_price %} · предварительная стоимость{% endif %}.
+            {% if not housing_state.verified_availability %}Доступность уточняется у источника.{% endif %}</p>
+        {% if housing_state.quote_expired %}<p>Сохранённый тариф устарел. Продолжите поиск для пересчёта.</p>{% endif %}
+        <p>Бронирование оформляется у поставщика жилья.</p>
     {% endif %}
     {% if alternatives %}
         <h3>Сравнение размещения</h3>

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load l10n %}
 {% block title %}Бюджет — {{ trip.title }}{% endblock %}
 {% block content %}
 <section class="panel">
@@ -6,17 +7,33 @@
     <p><a href="{% url 'trips:detail' trip.pk %}">{{ trip.title }}</a></p>
     <p>Лимит группы — {{ trip.total_budget }} BYN · жильё — до {{ trip.housing_budget }} BYN</p>
     {% if housing %}
-        <p>Выбранное жильё — {{ housing.total }} BYN{% if housing.estimated_price %}, предварительная стоимость{% endif %}{% if housing.demo %}, демонстрационный план{% endif %}.
+        <p>Выбранное жильё — {{ housing.total }} BYN{% if housing_state.estimated_price %}, предварительная стоимость{% endif %}{% if housing.demo %}, демонстрационный план{% endif %}.
             <a href="{% url 'accommodations:housing' trip.pk %}">Открыть план жилья</a></p>
+        {% if housing_state.quote_expired %}<p>Прогноз использует сохранённую сумму жилья. Тариф требует обновления.</p>{% endif %}
     {% endif %}
-    <table>
-        <thead><tr><th scope="col">Категория</th><th scope="col">План, BYN</th><th scope="col">Факт, BYN</th></tr></thead>
-        <tbody>
-            {% for label, amount, paid in categories %}
-                <tr><th scope="row">{{ label }}</th><td>{{ amount|default_if_none:"—" }}</td><td>{{ paid }}</td></tr>
-            {% endfor %}
-            <tr><th scope="row">Всего</th><td>{{ planned }}</td><td>{{ actual }}</td></tr>
-        </tbody>
+    <dl class="trip-budget">
+        <dt>Оплачено</dt><dd>{{ actual|floatformat:2 }} BYN</dd>
+        <dt>Оплачено в среднем на гостя</dt><dd>{{ actual_per_guest|floatformat:2 }} BYN</dd>
+        <dt>Остаток после платежей</dt><dd>{{ actual_left|floatformat:2 }} BYN</dd>
+        {% if forecast != None %}
+            <dt>Прогноз по известным категориям</dt><dd>{{ forecast|floatformat:2 }} BYN</dd>
+            <dt>Прогноз в среднем на гостя</dt><dd>{{ forecast_per_guest|floatformat:2 }} BYN</dd>
+            <dt>Остаток по прогнозу</dt><dd>{{ forecast_left|floatformat:2 }} BYN</dd>
+        {% endif %}
+    </dl>
+    <h2>Расходы по категориям</h2>
+    <p>Платежи входят в план категории. Если уже оплачено больше, прогноз учитывает фактическую сумму.</p>
+    <table class="budget-chart">
+        <thead><tr><th scope="col">Категория</th><th scope="col">План или оценка, BYN</th><th scope="col">Оплачено, BYN</th></tr></thead>
+        <tbody>{% for row in categories %}
+            <tr><th scope="row">{{ row.label }}</th>
+                <td>{% if row.target != None %}{% if row.estimated %}≈ {% endif %}{{ row.target|floatformat:2 }}
+                    <meter class="budget-target" aria-hidden="true" min="0" max="{{ scale|unlocalize }}" value="{{ row.target|unlocalize }}"></meter>
+                    {% else %}—{% endif %}</td>
+                <td>{{ row.actual|floatformat:2 }}
+                    <meter aria-hidden="true" min="0" max="{{ scale|unlocalize }}" value="{{ row.actual|unlocalize }}"></meter></td>
+            </tr>
+        {% endfor %}</tbody>
     </table>
     {% include "collaboration/estimates.html" %}
     <p class="nav-links">

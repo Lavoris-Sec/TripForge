@@ -100,6 +100,12 @@ class TelegramTests(TestCase):
         with self.assertRaises(Http404):
             commands.vote(101, self.trip.pk, poll.pk, option.pk)
 
+    def test_expense_replay_keeps_one_actual_payment(self):
+        TelegramLink.objects.create(user=self.user, telegram_id=101)
+        commands.expense(101, self.trip.pk, "3.01", "food", 550)
+        self.assertEqual(commands.expense(101, self.trip.pk, "3.01", "food", 550), "Этот расход уже обработан.")
+        self.assertEqual(Expense.objects.filter(payer=self.membership).count(), 1)
+
 
 class TelegramRouterTests(SimpleTestCase):
     @override_settings(TELEGRAM_BOT_TOKEN="")

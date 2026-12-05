@@ -13,7 +13,7 @@ from collaboration.models import Category
 from collaboration.services import cast_vote, is_open, record_expense
 from trips.services import lock_trip_for, memberships_for, trip_membership
 
-from .models import TelegramLink
+from .models import TelegramExpenseReceipt, TelegramLink
 
 MONEY = re.compile(r"[0-9]{1,8}(?:[.,][0-9]{1,2})?")
 
@@ -76,7 +76,7 @@ def vote(telegram_id, trip_id, poll_id, option_id):
 
 
 @transaction.atomic
-def expense(telegram_id, trip_id, amount_text, category):
+def expense(telegram_id, trip_id, amount_text, category, message_id=None):
     user = _linked_user(telegram_id)
     membership = lock_trip_for(user, trip_id)
     if not MONEY.fullmatch(amount_text) or category not in Category.values:
@@ -84,6 +84,13 @@ def expense(telegram_id, trip_id, amount_text, category):
     amount = Decimal(amount_text.replace(",", "."))
     if amount <= 0:
         raise ValueError("Сумма должна быть больше нуля.")
+    if message_id:
+        link = TelegramLink.objects.select_for_update().filter(user=user, telegram_id=telegram_id).first()
+        if link is None:
+            raise ValueError("Сначала привяжите Telegram в профиле TripForge.")
+        _, created = TelegramExpenseReceipt.objects.get_or_create(link=link, message_id=message_id)
+        if not created:
+            return "Этот расход уже обработан."
     participants = membership.trip.memberships.filter(status="active").values_list("pk", flat=True)
     values = {"amount": amount, "category": category, "occurred_on": timezone.localdate(), "description": ""}
     record_expense(user, trip_id, values, equal_shares(amount, participants))

@@ -30,12 +30,17 @@ window.addEventListener("pageshow", resetPendingForms);
 async function generateTrip(form, progress) {
     let finished = false;
     let timer;
+    let lastMarkup = "";
     const poll = async () => {
         try {
             const response = await fetch(form.dataset.pipelineStatus, {cache: "no-store"});
-            if (response.ok && !response.redirected) {
+            if (response.ok && !response.redirected && new URL(response.url).origin === location.origin) {
                 const markup = await response.text();
-                if (!finished && markup.trim() && progress.innerHTML !== markup) progress.innerHTML = markup;
+                if (!finished && markup.trim() && lastMarkup !== markup) {
+                    const page = new DOMParser().parseFromString(markup, "text/html");
+                    progress.replaceChildren(...page.body.childNodes);
+                    lastMarkup = markup;
+                }
             }
         } catch {
             // A failed progress request must not interrupt the generation POST.
@@ -47,7 +52,9 @@ async function generateTrip(form, progress) {
     timer = window.setTimeout(poll, 400);
     try {
         const response = await fetch(form.action, {method: "POST", body: new FormData(form)});
-        if (!response.ok || !response.redirected) throw new Error("Generation request failed");
+        if (!response.ok || !response.redirected || new URL(response.url).origin !== location.origin) {
+            throw new Error("Generation request failed");
+        }
         window.location.assign(response.url);
     } finally {
         finished = true;
@@ -83,12 +90,12 @@ if (createForm) {
             // FormData omits the submit button. Saving first gives polling a concrete trip ID.
             const data = new FormData(createForm);
             const response = await fetch(createForm.action, {method: "POST", body: data});
-            if (!response.ok) throw new Error("Trip save failed");
+            if (!response.ok || new URL(response.url).origin !== location.origin) throw new Error("Trip save failed");
             const page = new DOMParser().parseFromString(await response.text(), "text/html");
             if (!response.redirected) {
                 const validated = page.querySelector("form[data-trip-create]");
                 if (!validated) throw new Error("Missing validation details");
-                createForm.innerHTML = validated.innerHTML;
+                createForm.replaceChildren(...validated.childNodes);
                 document.dispatchEvent(new Event("tripforge:form-replaced"));
                 createForm.querySelector(".errorlist")?.scrollIntoView();
                 resetPendingForms();

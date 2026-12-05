@@ -87,7 +87,7 @@ def make_router():
     async def expense(message: Message, command: CommandObject):
         parts = (command.args or "").split()
         if len(parts) == 3 and IDENTIFIER.fullmatch(parts[0]):
-            await respond(message, commands.expense, int(parts[0]), parts[1], parts[2])
+            await respond(message, commands.expense, int(parts[0]), parts[1], parts[2], message.message_id)
         else:
             await message.answer("Формат: /expense номер_поездки сумма категория")
 

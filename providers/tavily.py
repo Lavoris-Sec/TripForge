@@ -223,7 +223,7 @@ def _request(trip_id, endpoint, payload, parser, *, credits, usage, timeout):
     except (KeyError, TypeError):
         raise SearchUnavailable("Не удалось прочитать результаты Tavily.", stop=False) from None
     finally:
-        if type(reported) is int and reported >= 0:
+        if type(reported) is int and 0 <= reported <= 100:
             usage.reported += reported
             _settle(reservation, credits, reported)
         else:

@@ -14,3 +14,13 @@ class TelegramLinkCode(models.Model):
     digest = models.CharField(max_length=64, unique=True, editable=False)
     expires_at = models.DateTimeField()
     used_at = models.DateTimeField(null=True, blank=True)
+
+
+class TelegramExpenseReceipt(models.Model):
+    """Prevent replays of the same delivered Telegram message."""
+
+    link = models.ForeignKey(TelegramLink, on_delete=models.CASCADE)
+    message_id = models.PositiveBigIntegerField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["link", "message_id"], name="telegram_expense_message_once")]

@@ -12,7 +12,7 @@
         {% for event in timeline %}
             {% if event.stop %}{% with stop=event.stop %}
             <li>{{ event.start|time:"H:i" }} · {{ stop.place.display_name }} · {{ stop.minutes }} мин
-                {% if event.overlaps %}· пересекается с запланированной дорогой или перерывом{% endif %}
+                {% if event.overlaps %}· проверьте пересечение или время на переход{% endif %}
                 {% if not stop.place.open_from %}· часы неизвестны{% endif %}
                 {% if stop.place.cost == None %}· стоимость неизвестна{% endif %}
                 {% if organizer and trip.start_date <= day.date and day.date <= trip.end_date %}

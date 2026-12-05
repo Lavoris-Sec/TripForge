@@ -177,7 +177,7 @@ class PipelineRun(models.Model):
 class SearchCounter(models.Model):
     """Reserve provider quota across workers before issuing a network request."""
 
-    key = models.CharField(max_length=32, primary_key=True)
+    key = models.CharField(max_length=64, primary_key=True)
     used = models.PositiveIntegerField(default=0)
 
 

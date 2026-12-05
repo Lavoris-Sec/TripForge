@@ -15,7 +15,7 @@ from django.views.generic.edit import DeleteView, UpdateView
 
 from accommodations.models import AccommodationPlan, SearchRun
 from accommodations.presentation import plan_cards
-from accommodations.services import criteria_snapshot, dated_snapshot
+from accommodations.services import criteria_snapshot, dated_snapshot, saved_snapshot
 from collaboration.models import Category
 from collaboration.services import notify_trip
 from itineraries import services as routing
@@ -153,10 +153,10 @@ def trip_detail(request, pk):
         ranked = sorted(housing_run.plans, key=lambda item: not item["labels"])
         alternatives = [dated_snapshot(item, now) for item in ranked[:3]]
     houses, selected = {}, []
+    housing_state = None
     if plan:
-        saved = [{**item.snapshot, "cost": str(item.cost), "guests": item.guests} for item in plan.items.all()]
-        selected = plan_cards(dated_snapshot({"items": saved, "estimated_price": plan.estimated_price,
-                                              "verified_availability": plan.verified_availability}, now)["items"], trip)
+        housing_state = saved_snapshot(plan, now)
+        selected = plan_cards(housing_state["items"], trip)
     for item in [*selected, *(item for alternative in alternatives for item in alternative["items"])]:
         coordinates = routing.point(item.get("latitude"), item.get("longitude"))
         if coordinates:
@@ -189,6 +189,7 @@ def trip_detail(request, pk):
         "route_supported": profile is not None, "missing_points": missing_points,
         "origin_endpoint": trip.endpoint("origin"), "destination_endpoint": trip.endpoint("destination"),
         "housing_run": housing_run, "housing_plan": plan, "housing_cards": selected, "alternatives": alternatives,
+        "housing_state": housing_state,
         "places": places[:6],
         "deals": list(routing.trip_deals(trip)[:6]),
         "days": days, "budget": budget,

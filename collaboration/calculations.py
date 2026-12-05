@@ -1,9 +1,29 @@
 """Arithmetic for exact shares, balances and suggested transfers."""
 
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 CENT = Decimal("0.01")
+
+
+def budget_breakdown(limit, guests, categories, planned, estimates, paid):
+    """Treat a plan as a category total that already includes any payments."""
+    rows = []
+    for key, label in categories:
+        target = planned.get(key, estimates.get(key))
+        actual = paid.get(key, Decimal(0))
+        rows.append({"label": label, "target": target, "actual": actual,
+                     "estimated": key not in planned and target is not None})
+    actual = sum((row["actual"] for row in rows), Decimal(0))
+    have_target = any(row["target"] is not None for row in rows)
+    forecast = sum((max(row["target"] or Decimal(0), row["actual"]) for row in rows), Decimal(0))
+    return {
+        "categories": rows, "actual": actual, "actual_left": limit - actual,
+        "actual_per_guest": (actual / guests).quantize(CENT, rounding=ROUND_HALF_UP),
+        "forecast": forecast if have_target else None, "forecast_left": limit - forecast if have_target else None,
+        "forecast_per_guest": (forecast / guests).quantize(CENT, rounding=ROUND_HALF_UP) if have_target else None,
+        "scale": max(Decimal(1), *(max(row["target"] or Decimal(0), row["actual"]) for row in rows)),
+    }
 
 
 def equal_shares(amount, members):

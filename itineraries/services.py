@@ -9,7 +9,7 @@ from django.utils import timezone
 from trips.models import Transport
 
 from .planning import logistics
-from .scheduling import minute
+from .scheduling import minute, transfer_minutes
 
 JOURNEY_PROFILES = {Transport.CAR: "driving-car", Transport.BICYCLE: "cycling-regular"}
 
@@ -71,13 +71,18 @@ def day_logistics(trip, day):
 
 
 def timeline(stops, events):
-    def appointment(stop):
+    ordered = sorted(stops, key=lambda stop: stop.start_time)
+
+    def appointment(stop, previous):
         start = minute(stop.start_time)
         overlaps = any(start < end and start + stop.minutes > begin for begin, end in
                        (event["blocked"] for event in events))
-        return {"start": stop.start_time, "stop": stop, "overlaps": overlaps}
+        travel_short = previous is not None and (
+            start < minute(previous.start_time) + previous.minutes + transfer_minutes(previous.place, stop.place)
+        )
+        return {"start": stop.start_time, "stop": stop, "overlaps": overlaps or travel_short}
 
-    return sorted([*events, *(appointment(stop) for stop in stops)],
+    return sorted([*events, *(appointment(stop, ordered[i - 1] if i else None) for i, stop in enumerate(ordered))],
                   key=lambda item: item["start"])
 
 

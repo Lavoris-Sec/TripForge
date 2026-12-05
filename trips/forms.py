@@ -6,6 +6,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.form_fields import CalendarDateField
+from itineraries.planning import HANDOVER_MINUTES
+from itineraries.scheduling import minute
 from providers.cities import split_endpoint
 from providers.dadata import selected_point
 
@@ -82,8 +84,9 @@ class TripForm(forms.ModelForm):
                 data[field] = getattr(self.instance, field)
         if not any(self.add_prefix(field) in self.data for field in PLANNING_FIELDS):
             data["fuel_round_trip"] = self.instance.fuel_round_trip
-        if data.get("return_time") and data.get("check_out_time") and data["return_time"] <= data["check_out_time"]:
-            self.add_error("return_time", "Выезд обратно должен быть после выселения.")
+        if (data.get("return_time") and data.get("check_out_time")
+                and minute(data["return_time"]) - minute(data["check_out_time"]) < HANDOVER_MINUTES):
+            self.add_error("return_time", f"Оставьте минимум {HANDOVER_MINUTES} минут на выселение перед выездом.")
         for role in ("origin", "destination"):
             if role not in data:
                 continue
