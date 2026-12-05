@@ -60,7 +60,7 @@ class PipelineTests(TestCase):
         self.assertEqual(trip.journey.route["meters"], 280000)
         self.assertEqual(trip.itinerary_days.count(), 3)
         stop = trip.itinerary_days.first().stops.get()
-        self.assertEqual((stop.place.name, stop.start_time), ("Музей", time(13)))
+        self.assertEqual((stop.place.name, stop.start_time), ("Музей", time(14, 30)))
         self.assertEqual(run.budget["known_total"], "200.00")
         self.assertEqual(run.budget["unknown_activities"], 1)
         self.assertEqual(elements.call_count, 1)

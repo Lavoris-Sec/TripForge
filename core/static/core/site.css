@@ -92,6 +92,19 @@ button[aria-disabled="true"] { opacity: .7; cursor: progress; }
 .trip-diagnostics summary, #schedule summary { cursor: pointer; }
 .trip-diagnostics blockquote { margin-inline: 1rem 0; overflow-wrap: anywhere; }
 .trip-summary [aria-live]:empty { display: none; }
+.trip-form-grid, .trip-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.trip-form-grid { align-items: start; margin-block: 1rem; }
+.trip-form-grid fieldset { min-width: 0; border: 1px solid #ded9cc; border-radius: .75rem; padding: 1rem; }
+.trip-form-grid legend, .trip-form-panel summary { font-weight: 700; }
+.trip-form-panel summary { cursor: pointer; }
+.trip-fields .field-full { grid-column: 1 / -1; }
+.address-picker { position: relative; }
+.address-suggestions { position: absolute; inset: calc(100% + .35rem) 0 auto; z-index: 20; margin: 0; padding: .3rem;
+    list-style: none; background: #fffefa; border: 1px solid #778f83; border-radius: .5rem;
+    box-shadow: 0 .45rem 1rem #15312920; max-height: 15rem; overflow: auto; }
+.address-suggestions li { padding: .65rem .7rem; cursor: pointer; border-radius: .3rem; }
+.address-suggestions li:hover, .address-suggestions [aria-selected="true"] { background: #e8f3ec; }
+.housing-photo { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: .45rem; margin-bottom: .65rem; }
 .copy-command { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
 .copy-command input { flex: 1 1 19rem; min-width: 0; font-family: monospace; }
 .copy-command [hidden] { display: none; }
@@ -105,4 +118,8 @@ th, td { padding: .55rem; border-bottom: 1px solid #cbd9ce; text-align: start; }
     .feature-grid .panel { padding: 1.15rem; }
     .nav { gap: .35rem; }
     .nav-links { gap: .75rem; }
+    .trip-form-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 30rem) {
+    .trip-fields { grid-template-columns: 1fr; }
 }

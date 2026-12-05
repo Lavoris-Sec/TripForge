@@ -1,10 +1,13 @@
 import json
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
 from django import forms
+from django.conf import settings
 
 from providers.imports import MAX_BYTES, parse_listings
+from providers.photos import allowed_photo
 from trips.models import HOUSING_CHOICES
 
 
@@ -34,7 +37,23 @@ class CoordinatesForm(forms.Form):
     )
 
 
-class VerifiedOfferForm(forms.Form):
+class ListingPhotoForm(forms.Form):
+    photo_url = forms.URLField(label="Фото с разрешённого источника", required=False,
+                               max_length=2048, assume_scheme="https")
+    photo_permission = forms.BooleanField(label="Владелец фото разрешил встраивание", required=False)
+
+    def clean(self):
+        data = super().clean()
+        if data.get("photo_url"):
+            photo = allowed_photo(data["photo_url"], settings.TRIPFORGE_HOUSING_IMAGE_DOMAINS)
+            if not photo or not data.get("photo_permission"):
+                self.add_error("photo_url", "Нужны разрешение владельца и HTTPS-ссылка с разрешённого домена.")
+            else:
+                data["photo_url"] = photo
+        return data
+
+
+class VerifiedOfferForm(ListingPhotoForm):
     title = forms.CharField(label="Название объекта", max_length=200)
     source_url = forms.CharField(label="Ссылка на первоисточник", max_length=2048)
     type = forms.ChoiceField(label="Вид жилья", choices=HOUSING_CHOICES)
@@ -55,8 +74,12 @@ class VerifiedOfferForm(forms.Form):
         data = super().clean()
         if self.errors:
             return data
+        photo = data["photo_url"]
         row = {**data, "city": self.city, "currency": "BYN", "source": "manual"}
         self.result = parse_listings(json.dumps([row], default=str).encode("utf-8"), ".json")
         if self.result.diagnostics:
             raise forms.ValidationError(self.result.diagnostics[0].message)
+        if photo:
+            self.result = replace(self.result, records=tuple(replace(item, photo_url=photo)
+                                                              for item in self.result.records))
         return data

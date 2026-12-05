@@ -87,6 +87,7 @@ def day(request, trip_id, day_id):
     return _render_map(request, "itineraries/day.html", {
         "trip": membership.trip, "day": model, "stops": stops, "route": route,
         "organizer": membership.role == TripRole.ORGANIZER, "map_data": _map_context(markers, route),
+        "timeline": services.timeline(stops, services.day_logistics(membership.trip, model)),
         "can_route": 2 <= len(markers) <= 25 and all(marker["point"] is not None for marker in markers),
     })
 
@@ -275,7 +276,9 @@ def fill_day(request, trip_id, day_id):
     if not trip.start_date <= model.date <= trip.end_date:
         raise Http404
     stops = list(model.stops.select_related("place"))
-    suggestions = propose_stops(model, trip.places.all(), stops, trip.interests)
+    events = services.day_logistics(trip, model)
+    suggestions = propose_stops(model, trip.places.all(), stops, trip.interests,
+                                reserved=[event["blocked"] for event in events])
     ItineraryStop.objects.bulk_create(
         ItineraryStop(day=model, place=place, start_time=start, minutes=minutes)
         for place, start, minutes in suggestions

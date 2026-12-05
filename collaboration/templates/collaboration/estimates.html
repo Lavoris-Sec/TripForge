@@ -1,0 +1,8 @@
+{% if estimate_fuel != None or estimate_food != None %}
+    <h3>Оценки по вашим параметрам</h3>
+    <dl class="trip-budget">
+        {% if estimate_fuel != None %}<dt>Топливо · {{ estimate_fuel_km|floatformat:-3 }} км</dt><dd>≈ {{ estimate_fuel|floatformat:2 }} BYN</dd>{% endif %}
+        {% if estimate_food != None %}<dt>Питание · {{ estimate_food_days }} дн. × {{ trip.planned_guests }} чел.</dt><dd>≈ {{ estimate_food|floatformat:2 }} BYN</dd>{% endif %}
+    </dl>
+{% endif %}
+{% if organizer %}<p><a href="{% url 'trips:edit' trip.pk %}#planning">{% if estimate_fuel != None or estimate_food != None %}Изменить параметры оценки{% else %}Настроить оценку топлива и питания{% endif %}</a></p>{% endif %}

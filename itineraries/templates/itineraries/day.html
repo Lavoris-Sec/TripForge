@@ -9,8 +9,10 @@
     {% if day.date < trip.start_date or day.date > trip.end_date %}<p>Этот день вне новых дат поездки.</p>{% endif %}
     {% if organizer %}<p><a href="{% url 'itineraries:day_edit' trip.pk day.pk %}">Изменить день</a></p>{% endif %}
     <ul>
-        {% for stop in stops %}
-            <li>{{ stop.start_time|time:"H:i" }} · {{ stop.place.name }} · {{ stop.minutes }} мин
+        {% for event in timeline %}
+            {% if event.stop %}{% with stop=event.stop %}
+            <li>{{ event.start|time:"H:i" }} · {{ stop.place.display_name }} · {{ stop.minutes }} мин
+                {% if event.overlaps %}· пересекается с запланированной дорогой или перерывом{% endif %}
                 {% if not stop.place.open_from %}· часы неизвестны{% endif %}
                 {% if stop.place.cost == None %}· стоимость неизвестна{% endif %}
                 {% if organizer and trip.start_date <= day.date and day.date <= trip.end_date %}
@@ -21,6 +23,7 @@
                     </form>
                 {% endif %}
             </li>
+            {% endwith %}{% else %}<li>{{ event.start|time:"H:i" }} · {{ event.label }} · по плану</li>{% endif %}
         {% empty %}<li>В этот день пока нет посещений.</li>{% endfor %}
     </ul>
     {% if organizer and trip.start_date <= day.date and day.date <= trip.end_date %}

@@ -1,16 +1,27 @@
 """Read route inputs and validate itinerary edits under the trip lock."""
 
 from decimal import Decimal
+from math import isfinite
+
+from django.db.models import Q
+from django.utils import timezone
 
 from trips.models import Transport
 
+from .planning import logistics
 from .scheduling import minute
 
 JOURNEY_PROFILES = {Transport.CAR: "driving-car", Transport.BICYCLE: "cycling-regular"}
 
 
 def point(latitude, longitude):
-    return [float(longitude), float(latitude)] if latitude is not None and longitude is not None else None
+    try:
+        lon, lat = float(longitude), float(latitude)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if isfinite(lon) and isfinite(lat) and -180 <= lon <= 180 and -90 <= lat <= 90:
+        return [lon, lat]
+    return None
 
 
 def journey_markers(trip, journey):
@@ -28,7 +39,7 @@ def journey_markers(trip, journey):
 
 def day_points(day):
     return [
-        {"name": stop.place.name, "point": point(stop.place.latitude, stop.place.longitude)}
+        {"name": stop.place.display_name, "point": point(stop.place.latitude, stop.place.longitude)}
         for stop in day.stops.select_related("place").all()
     ]
 
@@ -39,6 +50,41 @@ def route_signature(profile, markers):
 
 def current_route(route, signature):
     return route if route.get("input") == signature else {}
+
+
+def journey_route(trip, journey):
+    profile = JOURNEY_PROFILES.get(trip.transport)
+    return current_route(journey.route, route_signature(profile, journey_markers(trip, journey))) if journey else {}
+
+
+def day_logistics(trip, day):
+    from accommodations.models import AccommodationPlan
+    from accommodations.services import criteria_snapshot
+    from .models import Journey
+
+    if not trip.start_date <= day.date <= trip.end_date:
+        return []
+    journey = Journey.objects.filter(trip=trip).first()
+    plan = AccommodationPlan.objects.filter(trip=trip).select_related("run").first()
+    return logistics(trip, day, journey_route(trip, journey), journey,
+                     housing=bool(plan and plan.run.criteria == criteria_snapshot(trip)))
+
+
+def timeline(stops, events):
+    def appointment(stop):
+        start = minute(stop.start_time)
+        overlaps = any(start < end and start + stop.minutes > begin for begin, end in
+                       (event["blocked"] for event in events))
+        return {"start": stop.start_time, "stop": stop, "overlaps": overlaps}
+
+    return sorted([*events, *(appointment(stop) for stop in stops)],
+                  key=lambda item: item["start"])
+
+
+def trip_deals(trip):
+    return trip.deals.filter(valid_until__gte=max(timezone.localdate(), trip.end_date)).filter(
+        Q(valid_from__isnull=True) | Q(valid_from__lte=trip.start_date),
+    )
 
 
 def validate_stop(day, place, start_time, duration, existing):

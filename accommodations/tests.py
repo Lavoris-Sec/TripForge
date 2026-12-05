@@ -256,7 +256,7 @@ class HousingFlowTests(TestCase):
         with patch("accommodations.views.walking_diameter", return_value=345):
             self.assertRedirects(self.client.post(self.url("comparison_walking", run.pk, 0)),
                                  self.url("results", run.pk))
-        self.assertContains(self.client.get(self.url("results", run.pk)), "Пешком по HeiGIT — до 345 м.")
+        self.assertContains(self.client.get(self.url("results", run.pk)), "Пешком по HeiGIT — до 0,345 км.")
         self.assertRedirects(self.client.post(self.url("save", run.pk, 0)), self.url("housing"))
         self.assertEqual(AccommodationPlan.objects.get().walking_max_m, 345)
         with patch("accommodations.views.walking_diameter", return_value=350):

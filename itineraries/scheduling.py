@@ -13,15 +13,14 @@ def _words(text):
     return set(re.findall(r"[^\W\d_]+", text.casefold()))
 
 
-def propose_stops(day, places, existing, interests, *, allow_unknown_cost=False):
+def propose_stops(day, places, existing, interests, *, allow_unknown_cost=False, reserved=()):
     used = {stop.place_id for stop in existing}
     expense = sum((stop.place.cost or Decimal(0) for stop in existing), Decimal(0))
     if day.budget is not None and not allow_unknown_cost and any(stop.place.cost is None for stop in existing):
         return []
-    current = max(
-        (minute(stop.start_time) + stop.minutes + 15 for stop in existing),
-        default=minute(day.start_time),
-    )
+    current = minute(day.start_time)
+    occupied = sorted([*reserved, *((minute(stop.start_time) - 15, minute(stop.start_time) + stop.minutes + 15)
+                                    for stop in existing)])
     keywords = _words(interests)
     options = sorted(places, key=lambda place: (
         -len(keywords & _words(f"{place.category} {place.name}")), place.open_from is None,
@@ -36,6 +35,9 @@ def propose_stops(day, places, existing, interests, *, allow_unknown_cost=False)
         ):
             continue
         start = max(current, minute(place.open_from) if place.open_from is not None else 0)
+        for begins, ends in occupied:
+            if start < ends and start + place.visit_minutes > begins:
+                start = ends
         close = min(minute(day.end_time), minute(place.open_until) if place.open_until is not None else 1440)
         if start + place.visit_minutes > close:
             continue

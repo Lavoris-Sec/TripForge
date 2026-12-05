@@ -19,7 +19,7 @@
     <ul>
         {% for place in places %}
             <li>
-                {% if place.source_url %}<a href="{{ place.source_url }}" rel="noreferrer">{{ place.name }}</a>{% else %}{{ place.name }}{% endif %}
+                {% if place.source_url %}<a href="{{ place.source_url }}" rel="noreferrer">{{ place.display_name }}</a>{% else %}{{ place.display_name }}{% endif %}
                 {% if place.address %}· {{ place.address }}{% endif %}
                 {% if place.open_from %}· {{ place.open_from|time:"H:i" }}–{{ place.open_until|time:"H:i" }}{% else %}· часы неизвестны{% endif %}
                 {% if place.cost != None %}· {{ place.cost }} BYN{% else %}· стоимость неизвестна{% endif %}

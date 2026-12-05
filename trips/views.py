@@ -14,11 +14,14 @@ from django.views.generic import FormView, ListView, TemplateView
 from django.views.generic.edit import DeleteView, UpdateView
 
 from accommodations.models import AccommodationPlan, SearchRun
+from accommodations.presentation import plan_cards
 from accommodations.services import criteria_snapshot, dated_snapshot
 from collaboration.models import Category
 from collaboration.services import notify_trip
 from itineraries import services as routing
 from itineraries.models import ItineraryStop, Journey
+from itineraries.planning import estimates, logistics
+from providers.names import short_name
 from providers.gemini import GeminiUnavailable
 from providers import dadata
 
@@ -140,7 +143,7 @@ def trip_detail(request, pk):
                       if (label := trip.endpoint(role)[1]) and (journey is None
                           or getattr(journey, f"{role}_latitude") is None
                           or getattr(journey, f"{role}_longitude") is None)]
-    days = list(trip.itinerary_days.prefetch_related(Prefetch(
+    days = list(trip.itinerary_days.filter(date__range=(trip.start_date, trip.end_date)).prefetch_related(Prefetch(
         "stops", queryset=ItineraryStop.objects.select_related("place").order_by("start_time"),
     )))
     costs = [stop.place.cost for day in days for stop in day.stops.all() if stop.place.cost is not None]
@@ -149,22 +152,45 @@ def trip_detail(request, pk):
     if housing_run:
         ranked = sorted(housing_run.plans, key=lambda item: not item["labels"])
         alternatives = [dated_snapshot(item, now) for item in ranked[:3]]
+    houses, selected = {}, []
+    if plan:
+        saved = [{**item.snapshot, "cost": str(item.cost), "guests": item.guests} for item in plan.items.all()]
+        selected = plan_cards(dated_snapshot({"items": saved, "estimated_price": plan.estimated_price,
+                                              "verified_availability": plan.verified_availability}, now)["items"], trip)
+    for item in [*selected, *(item for alternative in alternatives for item in alternative["items"])]:
+        coordinates = routing.point(item.get("latitude"), item.get("longitude"))
+        if coordinates:
+            houses.setdefault(item["source_url"], {"name": item.get("address") or short_name(item["title"]),
+                                                   "point": coordinates, "kind": "housing"})
+    if latest and housing_run and latest.housing_search_id == housing_run.pk:
+        for item in latest.intelligence[:100]:
+            if item.get("kind") == "housing" and (coordinates := routing.point(item.get("latitude"), item.get("longitude"))):
+                houses.setdefault(item["url"], {"name": item.get("address") or short_name(item["title"]),
+                                               "point": coordinates, "kind": "housing"})
+    places = list(trip.places.all()[:50])
+    place_markers = [{"name": place.display_name, "point": coordinates, "kind": "place"}
+                     for place in places if (coordinates := routing.point(place.latitude, place.longitude))]
+    for day in days:
+        events = logistics(trip, day, route, journey, housing=plan is not None)
+        day.timeline = routing.timeline(day.stops.all(), events)
     manual = dict(trip.budget_lines.values_list("category", "amount"))
     budget = {
         "housing": plan.total if plan else None, "activities": sum(costs) if costs else None,
         "transport": manual.get(Category.TRANSPORT), "food": manual.get(Category.FOOD),
+        **{f"estimate_{key}": value for key, value in estimates(trip, route).items()},
     }
-    known = [value for value in budget.values() if value is not None]
+    known = [budget[key] for key in ("housing", "activities", "transport", "food") if budget[key] is not None]
     budget["known_total"] = sum(known) if known else None
     response = render(request, "trips/detail.html", {
         "trip": trip, "organizer": organizer,
         "pipeline_run": latest,
-        "map_data": {"markers": markers, "line": route.get("points", [])}, "route": route,
+        "map_data": {"markers": [*markers, *list(houses.values())[:40], *place_markers], "line": route.get("points", [])},
+        "route": route,
         "route_supported": profile is not None, "missing_points": missing_points,
         "origin_endpoint": trip.endpoint("origin"), "destination_endpoint": trip.endpoint("destination"),
-        "housing_run": housing_run, "housing_plan": plan, "alternatives": alternatives,
-        "places": list(trip.places.all()[:6]),
-        "deals": list(trip.deals.filter(valid_until__gte=max(timezone.localdate(), trip.end_date))[:6]),
+        "housing_run": housing_run, "housing_plan": plan, "housing_cards": selected, "alternatives": alternatives,
+        "places": places[:6],
+        "deals": list(routing.trip_deals(trip)[:6]),
         "days": days, "budget": budget,
         "mode_form": HousingModeForm(initial={"search_mode": latest.search_mode if latest else PipelineRun.Mode.BALANCED}),
         "invitations": services.shareable_invitations(trip) if organizer else (),

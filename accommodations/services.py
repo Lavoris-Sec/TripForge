@@ -48,6 +48,8 @@ def store_import(user, trip_id, result):
             if old.provenance != record.provenance:
                 # Imported evidence cannot overwrite a live or demonstration row.
                 continue
+            if old.photo_url and not record.photo_url:
+                values["photo_url"] = old.photo_url
             if record.source in WEB_SOURCES and old.quote_scope == values["quote_scope"] and old.fetched_at > record.fetched_at:
                 continue
             if old.address == record.address and old.latitude is not None and (

@@ -15,6 +15,7 @@ from collaboration.services import notify_trip
 from itineraries import services as routing
 from itineraries.models import Deal, ItineraryDay, ItineraryStop, Journey, Place
 from itineraries.scheduling import propose_stops
+from itineraries.planning import estimates, logistics
 from providers import billing, geoapify
 from providers.address import AddressResolver
 from providers.cities import city_point
@@ -127,7 +128,7 @@ def _discover(run, trip, criteria, coordinates, interests, *, continuation):
     fallback = FallbackManager(attempts=4, seconds=12)
     seed = housing_index.reusable_offers(trip)
     saved_places = list(trip.places.all()[:30]) if continuation else []
-    saved_discounts = continuation and trip.deals.filter(valid_until__gte=trip.end_date).exists()
+    saved_discounts = continuation and routing.trip_deals(trip).exists()
     has_hours = bool(saved_places) and all(place.open_from and place.open_until for place in saved_places)
     plan_exists = AccommodationPlan.objects.filter(trip=trip, demo=False, run__criteria=housing.criteria_snapshot(trip)).exists()
     previous = SearchRun.objects.filter(trip=trip, demo=False).first() if continuation and plan_exists else None
@@ -165,24 +166,28 @@ def _discover(run, trip, criteria, coordinates, interests, *, continuation):
         )
         _step(run, "Резервный поиск жилья", "warning",
               f"Справочных объектов без тарифов на даты поездки: {len(references)}.", "Geoapify / GeoNames")
-    if not (sights or web.places or saved_places):
+    located = any(routing.point(place.get("latitude"), place.get("longitude")) for place in (*sights, *web.places))
+    located = located or any(place.latitude is not None and place.longitude is not None for place in saved_places)
+    if not located:
+        mapped = []
         if coordinates and billing.enabled("geoapify"):
             categories = {"музе": "entertainment.museum", "парк": "leisure.park", "кафе": "catering.cafe",
                           "ресторан": "catering.restaurant"}
             category = next((value for word, value in categories.items() if word in interests.casefold()), None)
-            sights = fallback.attempt("activities", "Geoapify", lambda: geoapify.nearby(
+            mapped = fallback.attempt("activities", "Geoapify", lambda: geoapify.nearby(
                 criteria.city, coordinates, category=category,
             )) or []
-        sights = sights or fallback.attempt("activities", "GeoNames", lambda: place_references(
+        mapped = mapped or fallback.attempt("activities", "GeoNames", lambda: place_references(
             criteria.city, coordinates, interests=interests,
         )) or []
-        detail = f"Мест из резервных источников: {len(sights)}."
-        if not sights and interests.strip():
-            sights = fallback.attempt("activities_unfiltered", "GeoNames", lambda: place_references(
+        detail = f"Мест из резервных источников: {len(mapped)}."
+        if not mapped and interests.strip():
+            mapped = fallback.attempt("activities_unfiltered", "GeoNames", lambda: place_references(
                 criteria.city, coordinates,
             )) or []
-            detail = f"Совпадений с интересами нет. Других мест поблизости: {len(sights)}."
-        _step(run, "Поиск мест", "ok" if sights else "warning", detail, "Geoapify / GeoNames")
+            detail = f"Совпадений с интересами нет. Других мест поблизости: {len(mapped)}."
+        sights = [*sights, *mapped]
+        _step(run, "Поиск мест", "ok" if mapped else "warning", detail, "Geoapify / GeoNames")
     else:
         _step(run, "Поиск мест", "ok", f"Мест: {len(sights)}.", "OpenStreetMap")
     _step(run, "Скидки", "ok" if web.deals or saved_discounts else "warning",
@@ -217,7 +222,7 @@ def _route(run, trip, journey, coordinates):
     return {**route, "input": signature}
 
 
-def _schedule(trip, sights, interests, housing_total):
+def _schedule(trip, sights, interests, housing_total, *, journey, route, has_housing, expenses):
     for sight in sights:
         values = dict(sight)
         identifier = values.pop("external_id")
@@ -238,11 +243,13 @@ def _schedule(trip, sights, interests, housing_total):
     for day in days:
         existing = [stop for stop in stops if stop.day_id == day.pk]
         # A manual daily limit remains an upper bound. An empty price is recorded separately.
-        remaining = max(Decimal(0), trip.total_budget - housing_total - known_cost)
+        remaining = max(Decimal(0), trip.total_budget - housing_total - known_cost - expenses)
         daily_known = sum((stop.place.cost or Decimal(0) for stop in existing), Decimal(0))
         day.budget = min(day.budget, remaining + daily_known) if day.budget is not None else remaining + daily_known
         options = [place for place in places if place.pk not in used]
-        for place, start, minutes in propose_stops(day, options, existing, interests, allow_unknown_cost=True):
+        events = logistics(trip, day, route, journey, housing=has_housing)
+        for place, start, minutes in propose_stops(day, options, existing, interests, allow_unknown_cost=True,
+                                                   reserved=[event["blocked"] for event in events]):
             stops.append(ItineraryStop.objects.create(day=day, place=place, start_time=start, minutes=minutes))
             known_cost += place.cost or Decimal(0)
             used.add(place.pk)
@@ -273,7 +280,10 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, sources, route
     run.intelligence = list(web.cards)
     run.search_stats = web.stats
     for deal in web.deals:
-        Deal.objects.get_or_create(trip=trip, source_url=deal["source_url"], defaults=deal)
+        stored, created = Deal.objects.get_or_create(trip=trip, source_url=deal["source_url"],
+                                                     defaults={**deal, "source": "web"})
+        if not created and stored.source == "web":
+            Deal.objects.filter(pk=stored.pk).update(**deal)
     run.housing_search = housing.run_search(user, trip.pk, demo=False, source_result=result, continuation=True)
     plan = AccommodationPlan.objects.filter(trip=trip).select_related("run").first()
     if plan is not None and (plan.demo or plan.run.criteria != housing.criteria_snapshot(trip)):
@@ -292,7 +302,13 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, sources, route
     if run.housing_search.timed_out or run.housing_search.limited:
         _step(run, "Охват поиска", "warning", "Подбор достиг лимита времени или числа вариантов.")
     housing_total = plan.total if plan else Decimal(0)
-    span, days, stops, known_cost = _schedule(trip, sights, interests, housing_total)
+    active_route = routing.journey_route(trip, journey)
+    estimate = estimates(trip, active_route)
+    manual = dict(trip.budget_lines.values_list("category", "amount"))
+    expenses = sum((manual.get(category, estimate[key]) or Decimal(0)
+                    for category, key in (("transport", "fuel"), ("food", "food"))), Decimal(0))
+    span, days, stops, known_cost = _schedule(trip, sights, interests, housing_total, journey=journey,
+                                             route=active_route, has_housing=plan is not None, expenses=expenses)
     unknown_hours = sum(stop.place.open_from is None or stop.place.open_until is None for stop in stops)
     _step(run, "План по дням", "ok" if stops and len(days) == span and not unknown_hours else "warning",
           f"Дней: {len(days)} из {span}. Посещений: {len(stops)}. Требуют проверки часов работы: {unknown_hours}.")
@@ -303,6 +319,8 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, sources, route
         "activities": str(known_cost) if has_activity_cost else None,
         "known_total": f"{housing_total + known_cost:.2f}" if plan or has_activity_cost else None,
         "unknown_activities": sum(stop.place.cost is None for stop in stops),
+        "fuel_estimate": str(estimate["fuel"]) if estimate["fuel"] is not None else None,
+        "food_estimate": str(estimate["food"]) if estimate["food"] is not None else None,
     }
     _step(run, "Предварительный бюджет", "warning", "Стоимость транспорта и питания требует отдельной проверки.")
     notify_trip(trip, "Черновик поездки сформирован. Откройте страницу поездки для проверки.", actor=user)

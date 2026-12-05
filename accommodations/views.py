@@ -3,6 +3,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
@@ -17,11 +18,12 @@ from providers.heigit import RoutingUnavailable, geocode, walking_diameter
 from providers.overpass import OpenStreetMapHousing
 from providers.search import ProviderUnavailable
 from trips.models import TripRole
-from trips.services import trip_membership
+from trips.services import lock_trip_for, trip_membership
 
 from . import services
-from .forms import CoordinatesForm, HousingSearchForm, ListingImportForm, VerifiedOfferForm
+from .forms import CoordinatesForm, HousingSearchForm, ListingImportForm, ListingPhotoForm, VerifiedOfferForm
 from .models import AccommodationPlan, SearchRun, SourceListing
+from .presentation import listing_photos, plan_cards
 
 RECOMMENDATIONS = {"economy": "Экономный", "balanced": "Сбалансированный", "comfort": "Комфортный"}
 
@@ -35,10 +37,16 @@ def housing(request, trip_id):
     plan = AccommodationPlan.objects.filter(trip=trip).select_related("run").first()
     offers = Paginator(trip.source_listings.order_by("-fetched_at", "pk"), 25).get_page(request.GET.get("page"))
     stale = plan is not None and plan.run.criteria != services.criteria_snapshot(trip)
+    cards = []
+    if plan:
+        rows = [{**item.snapshot, "cost": str(item.cost), "guests": item.guests} for item in plan.items.all()]
+        snapshot = services.dated_snapshot({"items": rows, "estimated_price": plan.estimated_price,
+                                           "verified_availability": plan.verified_availability}, timezone.now())
+        cards = plan_cards(snapshot["items"], trip, criteria=plan.run.criteria)
     return render(request, "accommodations/housing.html", {
         "trip": trip, "organizer": membership.role == TripRole.ORGANIZER,
         "offers": offers, "search_form": HousingSearchForm(),
-        "plan": plan, "stale_plan": stale,
+        "plan": plan, "stale_plan": stale, "housing_cards": cards,
         "can_walk": plan is not None and not plan.demo and not stale and bool(services.walking_points(plan)),
         "last_run": trip.housing_searches.order_by("-pk").first(),
         "online_enabled": not trip.is_demo,
@@ -99,6 +107,23 @@ class VerifiedOfferView(ListingImportView):
         else:
             messages.warning(self.request, "Ссылка совпала с предложением другого источника.")
         return redirect("accommodations:housing", trip_id=self.trip.pk)
+
+
+class ListingPhotoView(ListingImportView):
+    template_name = "accommodations/photo.html"
+    form_class = ListingPhotoForm
+
+    def get_initial(self):
+        offer = get_object_or_404(self.trip.source_listings, pk=self.kwargs["listing_id"])
+        return {"photo_url": offer.photo_url, "photo_permission": bool(offer.photo_url)}
+
+    @transaction.atomic
+    def form_valid(self, form):
+        trip = lock_trip_for(self.request.user, self.trip.pk, organizer=True).trip
+        offer = get_object_or_404(trip.source_listings, pk=self.kwargs["listing_id"])
+        offer.photo_url = form.cleaned_data["photo_url"]
+        offer.save(update_fields=["photo_url"])
+        return redirect("accommodations:housing", trip_id=trip.pk)
 
 
 @login_required
@@ -172,12 +197,14 @@ def results(request, trip_id, run_id):
     run = get_object_or_404(SearchRun, pk=run_id, trip_id=trip_id)
     stale = run.criteria != services.criteria_snapshot(membership.trip)
     now = timezone.now()
-    plans = [
-        (index, {**services.dated_snapshot(plan, now), "walking_m": run.walking_distances.get(str(index)),
-                 "walkable": not run.demo and bool(services.snapshot_walking_points(plan["items"]))},
-         [RECOMMENDATIONS[label] for label in plan["labels"]])
-        for index, plan in enumerate(run.plans)
-    ]
+    plans = []
+    photos = listing_photos(membership.trip)
+    for index, plan in enumerate(run.plans):
+        snapshot = services.dated_snapshot(plan, now)
+        snapshot["items"] = plan_cards(snapshot["items"], membership.trip, photos=photos, criteria=run.criteria)
+        snapshot["walking_m"] = run.walking_distances.get(str(index))
+        snapshot["walkable"] = not run.demo and bool(services.snapshot_walking_points(plan["items"]))
+        plans.append((index, snapshot, [RECOMMENDATIONS[label] for label in plan["labels"]]))
     confirmed = [entry for entry in plans if entry[1]["verified_availability"] and not entry[1]["estimated_price"]]
     return render(request, "accommodations/results.html", {
         "trip": membership.trip, "run": run, "confirmed_plans": confirmed,

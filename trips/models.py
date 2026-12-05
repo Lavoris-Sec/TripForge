@@ -1,4 +1,7 @@
+from datetime import time
+
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import F, Q
 from providers.cities import split_endpoint
@@ -39,6 +42,24 @@ class Trip(models.Model):
     housing_types = models.JSONField("Виды жилья", default=list, blank=True)
     max_distance_m = models.PositiveIntegerField("Максимум между объектами, м", default=1500)
     interests = models.CharField("Интересы группы", max_length=500, blank=True)
+    planned_departure = models.TimeField("Отправление в день заезда", default=time(9), blank=True, null=True)
+    check_in_time = models.TimeField("Время заселения", default=time(14), blank=True, null=True)
+    check_out_time = models.TimeField("Время выселения", default=time(11), blank=True, null=True)
+    return_time = models.TimeField("Выезд обратно в последний день", blank=True, null=True)
+    fuel_distance_km = models.DecimalField("Общий пробег вручную, км", max_digits=7, decimal_places=1,
+                                           blank=True, null=True, validators=[MinValueValidator(0)])
+    fuel_consumption = models.DecimalField("Расход автомобиля, л/100 км", max_digits=5, decimal_places=2,
+                                           blank=True, null=True, validators=[MinValueValidator(0)])
+    fuel_price = models.DecimalField("Цена топлива, BYN/л", max_digits=5, decimal_places=2,
+                                     blank=True, null=True, validators=[MinValueValidator(0)])
+    car_count = models.PositiveSmallIntegerField("Количество автомобилей", default=1, validators=[
+        MinValueValidator(1), MaxValueValidator(1000),
+    ])
+    fuel_round_trip = models.BooleanField("Учесть обратную дорогу по той же дистанции", default=False)
+    food_daily_rate = models.DecimalField("Питание на человека в день, BYN", max_digits=7, decimal_places=2,
+                                          blank=True, null=True, validators=[MinValueValidator(0)])
+    food_days = models.PositiveSmallIntegerField("Дней питания вручную", blank=True, null=True,
+                                                 validators=[MinValueValidator(1)])
     is_demo = models.BooleanField(default=False, editable=False)
     members = models.ManyToManyField(settings.AUTH_USER_MODEL, through="TripMember", related_name="trips")
 

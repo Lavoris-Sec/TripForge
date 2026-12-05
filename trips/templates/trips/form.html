@@ -3,7 +3,7 @@
 {% block head %}<script defer src="{% static 'trips/address_suggestions.js' %}"></script>{% endblock %}
 {% block title %}{% if object %}Редактирование{% else %}Новая поездка{% endif %} — TripForge{% endblock %}
 {% block content %}
-<section class="panel form-panel">
+<section class="panel trip-form-panel">
     <h1>{% if object %}Редактирование поездки{% else %}Новая поездка{% endif %}</h1>
     {% if from_description %}
         <p>Проверьте заполненные поля и добавьте недостающие данные.</p>
@@ -12,8 +12,40 @@
     {% endif %}
     <form method="post" {% if from_description %}action="{% url 'trips:create' %}"{% endif %} data-pending{% if not object %} data-trip-create{% endif %}>
         {% csrf_token %}
-        {{ form.as_div }}
-        {% if mode_form %}{{ mode_form.as_div }}{% endif %}
+        {{ form.non_field_errors }}
+        {% for hidden in form.hidden_fields %}{{ hidden }}{{ hidden.errors }}{% endfor %}
+        <div class="trip-form-grid">
+            <fieldset><legend>Маршрут</legend><div class="trip-fields">
+                <div class="field-full">{{ form.title.as_field_group }}</div>
+                <div>{{ form.origin.as_field_group }}</div><div>{{ form.destination.as_field_group }}</div>
+                <div>{{ form.origin_point.as_field_group }}</div><div>{{ form.destination_point.as_field_group }}</div>
+                <div>{{ form.transport.as_field_group }}</div><div>{{ form.planned_guests.as_field_group }}</div>
+                <div>{{ form.start_date.as_field_group }}</div><div>{{ form.end_date.as_field_group }}</div>
+            </div></fieldset>
+            <fieldset><legend>Бюджет и предпочтения</legend><div class="trip-fields">
+                <div class="field-full">{{ form.budget_mode.as_field_group }}</div>
+                <div>{{ form.budget.as_field_group }}</div><div>{{ form.housing_budget.as_field_group }}</div>
+                <div class="field-full">{{ form.housing_types.as_field_group }}</div>
+                <div>{{ form.max_distance_m.as_field_group }}</div>
+                {% if mode_form %}<div>{{ mode_form.search_mode.as_field_group }}</div>{% endif %}
+                <div class="field-full">{{ form.interests.as_field_group }}</div>
+            </div></fieldset>
+        </div>
+        <details id="planning"{% if object or form.errors %} open{% endif %}>
+            <summary>Время поездки и оценка расходов</summary>
+            <div class="trip-form-grid">
+                <fieldset><legend>Время по плану</legend><div class="trip-fields">
+                    <div>{{ form.planned_departure.as_field_group }}</div><div>{{ form.return_time.as_field_group }}</div>
+                    <div>{{ form.check_in_time.as_field_group }}</div><div>{{ form.check_out_time.as_field_group }}</div>
+                </div></fieldset>
+                <fieldset><legend>Топливо и питание</legend><div class="trip-fields">
+                    <div>{{ form.fuel_consumption.as_field_group }}</div><div>{{ form.fuel_price.as_field_group }}</div>
+                    <div>{{ form.fuel_distance_km.as_field_group }}</div><div>{{ form.car_count.as_field_group }}</div>
+                    <div class="field-full">{{ form.fuel_round_trip.as_field_group }}</div>
+                    <div>{{ form.food_daily_rate.as_field_group }}</div><div>{{ form.food_days.as_field_group }}</div>
+                </div></fieldset>
+            </div>
+        </details>
         <p class="nav-links">
             <button type="submit">Сохранить</button>
             {% if not object %}<button type="submit" name="generate" value="1">Сформировать путешествие</button>{% endif %}

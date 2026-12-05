@@ -1,6 +1,7 @@
 from django.db import models
 from django.db.models import F, Q
 
+from providers.names import short_name
 from trips.models import Trip
 
 
@@ -42,6 +43,10 @@ class Place(models.Model):
     def __str__(self):
         return self.name
 
+    @property
+    def display_name(self):
+        return self.name if self.source == "manual" else short_name(self.name, 100)
+
 
 class Deal(models.Model):
     trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="deals")
@@ -49,6 +54,8 @@ class Deal(models.Model):
     source_url = models.URLField(max_length=2048)
     price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     valid_until = models.DateField(null=True, blank=True)
+    valid_from = models.DateField(null=True, blank=True)
+    source = models.CharField(max_length=12, default="manual")
     terms = models.CharField(max_length=500, blank=True)
 
     class Meta:

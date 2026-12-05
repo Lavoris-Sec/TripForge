@@ -12,7 +12,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from collaboration.models import Expense, Notification
+from collaboration.models import Expense, Notification, Poll, PollOption, Vote
 from trips.models import BudgetMode, MemberStatus, Transport, Trip, TripMember
 
 from . import commands, delivery, linking
@@ -84,6 +84,21 @@ class TelegramTests(TestCase):
             commands.plan(101, self.trip.pk)
         with self.assertRaises(Http404):
             commands.expense(101, self.trip.pk, "3,01", "food")
+
+    def test_plan_polls_and_vote_for_linked_member(self):
+        TelegramLink.objects.create(user=self.user, telegram_id=101)
+        poll = Poll.objects.create(trip=self.trip, question="Выбрать музей?", ends_at=timezone.now() + timedelta(days=1))
+        option = PollOption.objects.create(poll=poll, label="Да")
+        self.assertIn(self.trip.title, commands.plan(101, self.trip.pk))
+        self.assertIn(poll.question, commands.polls(101, self.trip.pk))
+        self.assertEqual(commands.vote(101, self.trip.pk, poll.pk, option.pk), "Голос учтён.")
+        self.assertTrue(Vote.objects.filter(poll=poll, option=option, member=self.membership).exists())
+        self.membership.status = MemberStatus.REVOKED
+        self.membership.save(update_fields=["status"])
+        with self.assertRaises(Http404):
+            commands.polls(101, self.trip.pk)
+        with self.assertRaises(Http404):
+            commands.vote(101, self.trip.pk, poll.pk, option.pk)
 
 
 class TelegramRouterTests(SimpleTestCase):

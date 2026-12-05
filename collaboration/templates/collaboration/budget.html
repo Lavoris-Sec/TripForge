@@ -18,6 +18,7 @@
             <tr><th scope="row">Всего</th><td>{{ planned }}</td><td>{{ actual }}</td></tr>
         </tbody>
     </table>
+    {% include "collaboration/estimates.html" %}
     <p class="nav-links">
         {% if organizer %}<a href="{% url 'collaboration:budget_edit' trip.pk %}">Распределить бюджет</a>{% endif %}
         <a href="{% url 'collaboration:expenses' trip.pk %}">Расходы</a>

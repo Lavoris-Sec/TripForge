@@ -95,11 +95,12 @@ class PlaceForm(forms.ModelForm):
 
 
 class DealForm(forms.ModelForm):
+    valid_from = CalendarDateField(label="Действует с", required=False)
     valid_until = CalendarDateField(label="Действует до", required=False)
 
     class Meta:
         model = Deal
-        fields = ("title", "source_url", "price", "valid_until", "terms")
+        fields = ("title", "source_url", "price", "valid_from", "valid_until", "terms")
         labels = {
             "title": "Акция", "source_url": "Ссылка Slivki", "price": "Цена, BYN",
             "valid_until": "Действует до", "terms": "Условия из источника",
@@ -117,6 +118,12 @@ class DealForm(forms.ModelForm):
         if value is not None and value < 0:
             raise forms.ValidationError("Цена должна быть неотрицательной.")
         return value
+
+    def clean(self):
+        data = super().clean()
+        if data.get("valid_from") and data.get("valid_until") and data["valid_from"] > data["valid_until"]:
+            self.add_error("valid_until", "Акция не может закончиться до даты начала.")
+        return data
 
 
 class DayForm(forms.ModelForm):

@@ -82,6 +82,7 @@ class Listing:
     extra_guest_price: Decimal | None = None
     coordinate_source: str = ""
     coordinate_precision: str = ""
+    photo_url: str = ""
 
 
 @dataclass(frozen=True, slots=True)

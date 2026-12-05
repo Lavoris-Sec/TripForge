@@ -42,6 +42,7 @@ class SourceListing(models.Model):
     quote_scope = models.CharField(max_length=64, blank=True, default="")
     coordinate_source = models.CharField(max_length=50, blank=True, default="")
     coordinate_precision = models.CharField(max_length=16, blank=True, default="")
+    photo_url = models.URLField(max_length=2048, blank=True, default="")
 
     class Meta:
         indexes = [models.Index(fields=["trip", "city_key", "provenance"], name="listing_trip_city_provenance")]

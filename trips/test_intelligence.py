@@ -119,7 +119,7 @@ class IntelligenceTests(TestCase):
         self.assertFalse(trip.housing_plan.verified_availability)
         stop = trip.itinerary_days.first().stops.get(place__source_url=museum)
         self.assertEqual(stop.place.source_url, museum)
-        self.assertEqual(stop.start_time.hour, 13)
+        self.assertEqual(stop.start_time.hour, 14)
         self.assertLessEqual(run.search_stats["reserved"], 10)
         self.assertEqual(run.search_stats["eligible"], 2)
         self.assertEqual(run.search_stats["located"], 2)

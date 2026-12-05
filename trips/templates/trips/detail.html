@@ -1,4 +1,5 @@
 {% extends "itineraries/map_base.html" %}
+{% load journey_units %}
 {% block title %}{{ trip.title }} — TripForge{% endblock %}
 {% block content %}
 <header class="panel trip-summary">
@@ -61,10 +62,8 @@
     {% if housing_plan %}
         <h3>Выбранное размещение</h3>
         <ul class="list-grid">
-            {% for item in housing_plan.items.all %}
-                <li><a href="{{ item.snapshot.source_url }}" rel="noreferrer">{{ item.snapshot.title }}</a>
-                    <p>{{ item.snapshot.address|default:"Адрес уточняется" }} · {{ item.guests }} чел. · {{ item.cost }} BYN</p>
-                </li>
+            {% for item in housing_cards %}
+                <li>{% include "accommodations/card.html" %}</li>
             {% endfor %}
         </ul>
         <p>Всего {{ housing_plan.total }} BYN{% if housing_plan.estimated_price %} · предварительная стоимость{% endif %}.
@@ -75,7 +74,7 @@
         <ul class="list-grid">
             {% for alternative in alternatives %}
                 <li><strong>{{ alternative.total }} BYN</strong>{% if alternative.estimated_price %} · предварительно{% endif %}
-                    <p>{{ alternative.items|length }} объект(а){% if alternative.items|length > 1 %} · {{ alternative.diameter_m }} м по прямой{% endif %}</p>
+                    <p>{{ alternative.items|length }} объект(а){% if alternative.items|length > 1 %} · {{ alternative.diameter_m|distance_km }} по прямой{% endif %}</p>
                     <p>{% for item in alternative.items %}{{ item.guests }} чел. — {{ item.title }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>
                     {% if alternative.quote_expired %}<p>Тариф устарел.</p>{% endif %}
                 </li>
@@ -105,7 +104,7 @@
     {% if places %}
         <ul class="list-grid">
             {% for place in places %}
-                <li><strong>{{ place.name }}</strong>{% if place.category %}<p>{{ place.category }}</p>{% endif %}
+                <li><strong>{{ place.display_name }}</strong>{% if place.category %}<p>{{ place.category }}</p>{% endif %}
                     {% if place.address %}<p>{{ place.address }}</p>{% endif %}
                     {% if place.source == "geoapify" %}<p><small><a href="https://www.geoapify.com/">Geoapify</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></small></p>{% endif %}
                     <p>{% if place.cost != None %}{{ place.cost }} BYN{% else %}Цена уточняется{% endif %}</p>
@@ -131,8 +130,8 @@
     {% for day in days %}
         <details{% if forloop.first %} open{% endif %}>
             <summary><strong>{{ day.date }}</strong></summary>
-            {% if day.stops.all %}
-                <ol>{% for stop in day.stops.all %}<li>{{ stop.start_time|time:"H:i" }} · {{ stop.place.name }}{% if stop.place.open_from == None or stop.place.open_until == None %} · уточните часы работы{% endif %}</li>{% endfor %}</ol>
+            {% if day.timeline %}
+                <ol>{% for event in day.timeline %}<li>{{ event.start|time:"H:i" }} · {% if event.stop %}{{ event.stop.place.display_name }}{% if event.stop.place.open_from == None or event.stop.place.open_until == None %} · уточните часы работы{% endif %}{% if event.overlaps %} · проверьте пересечение в плане{% endif %}{% else %}{{ event.label }} · по плану{% endif %}</li>{% endfor %}</ol>
             {% else %}<p>Посещения на этот день пока не добавлены.</p>{% endif %}
         </details>
     {% empty %}<p>Черновик плана пока не сформирован.</p>{% endfor %}
@@ -147,6 +146,7 @@
         <dt>Питание</dt><dd>{% if budget.food != None %}{{ budget.food }} BYN{% else %}Не рассчитано{% endif %}</dd>
         <dt><strong>Известная часть расходов</strong></dt><dd>{% if budget.known_total != None %}{{ budget.known_total }} BYN{% else %}Не рассчитано{% endif %}</dd>
     </dl>
+    {% include "collaboration/estimates.html" with estimate_fuel=budget.estimate_fuel estimate_food=budget.estimate_food estimate_fuel_km=budget.estimate_fuel_km estimate_food_days=budget.estimate_food_days %}
     <a href="{% url 'collaboration:budget' trip.pk %}">Открыть бюджет и расходы</a>
 </section>
 <section class="panel" id="members">

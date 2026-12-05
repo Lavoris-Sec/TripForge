@@ -11,6 +11,11 @@ from providers.dadata import selected_point
 
 from .models import HOUSING_CHOICES, BudgetMode, PipelineRun, Preference, Trip
 
+PLANNING_FIELDS = (
+    "planned_departure", "check_in_time", "check_out_time", "return_time", "fuel_distance_km",
+    "fuel_consumption", "fuel_price", "car_count", "fuel_round_trip", "food_daily_rate", "food_days",
+)
+
 
 class TripForm(forms.ModelForm):
     origin_choice = forms.CharField(required=False, widget=forms.HiddenInput, max_length=2048)
@@ -35,16 +40,20 @@ class TripForm(forms.ModelForm):
         fields = (
             "title", "origin", "origin_point", "destination", "destination_point", "start_date", "end_date", "planned_guests",
             "budget_mode", "budget", "housing_budget", "transport", "housing_types",
-            "max_distance_m", "interests",
+            "max_distance_m", "interests", *PLANNING_FIELDS,
         )
         widgets = {
             "interests": forms.Textarea(attrs={"rows": 3}),
+            **{name: forms.TimeInput(format="%H:%M", attrs={"type": "time"}) for name in PLANNING_FIELDS[:4]},
         }
 
     def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.user = user
         self.verified_points = {}
+        self.fields["car_count"].required = False
+        self.fields["fuel_distance_km"].help_text = "Пустое поле берёт расстояние маршрута. Ручной пробег уже включает все участки."
+        self.fields["food_days"].help_text = "Пустое поле учитывает все календарные дни поездки."
         if self.instance._state.adding:
             today = timezone.localdate().isoformat()
             self.fields["start_date"].widget.attrs["min"] = today
@@ -66,6 +75,15 @@ class TripForm(forms.ModelForm):
 
     def clean(self):
         data = super().clean()
+        data["car_count"] = data.get("car_count") or self.instance.car_count
+        # Older callers may omit the new optional controls entirely.
+        for field in PLANNING_FIELDS:
+            if self.add_prefix(field) not in self.data and field != "fuel_round_trip":
+                data[field] = getattr(self.instance, field)
+        if not any(self.add_prefix(field) in self.data for field in PLANNING_FIELDS):
+            data["fuel_round_trip"] = self.instance.fuel_round_trip
+        if data.get("return_time") and data.get("check_out_time") and data["return_time"] <= data["check_out_time"]:
+            self.add_error("return_time", "Выезд обратно должен быть после выселения.")
         for role in ("origin", "destination"):
             if role not in data:
                 continue

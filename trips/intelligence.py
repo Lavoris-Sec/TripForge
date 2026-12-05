@@ -474,7 +474,8 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
             plans = selection(listings)
     if seek_activities and mode != PipelineRun.Mode.FAST and not deals and not blocked and usage.reserved < usage.max_credits:
         supplement = FallbackManager(attempts=1, seconds=8)
-        offers = ("activities", f"{criteria.city} скидки акции срок действия до {criteria.check_out:%d.%m.%Y}",
+        offers = ("activities", f"{criteria.city} скидки музеи кафе акции условия срок действия "
+                  f"{criteria.check_in:%d.%m.%Y} — {criteria.check_out:%d.%m.%Y}",
                   ("slivki.by", "relax.by"), True)
         if supplement.attempt("deals", "Tavily", lambda: query(offers)):
             structure()

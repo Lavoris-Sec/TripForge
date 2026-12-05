@@ -1,11 +1,12 @@
+{% load journey_units %}
 {% for index, plan, labels in plans %}
     <section>
         <h3>{% if labels %}{{ labels|join:" · " }}{% else %}Вариант {{ forloop.counter }}{% endif %}</h3>
         <p>{{ plan.total }} BYN{% if plan.estimated_price %}, предварительная стоимость{% endif %}
-            {% if plan.items|length > 1 %}· до {{ plan.diameter_m }} м по прямой{% endif %}</p>
+            {% if plan.items|length > 1 %}· до {{ plan.diameter_m|distance_km }} по прямой{% endif %}</p>
         {% if plan.walkable %}
             {% if plan.walking_m != None %}
-                <p>Пешком по HeiGIT — до {{ plan.walking_m }} м.
+                <p>Пешком по HeiGIT — до {{ plan.walking_m|distance_km }}.
                     {% if plan.walking_m > trip.max_distance_m %}Пеший путь длиннее заданного предела.{% endif %}</p>
             {% elif can_save %}
                 <form method="post" action="{% url 'accommodations:comparison_walking' trip.pk run.pk index %}">
@@ -16,16 +17,14 @@
         {% endif %}
         {% if not plan.verified_availability %}<p>Доступность требует проверки у источника.</p>{% endif %}
         {% if plan.quote_expired %}<p>Тариф устарел. Продолжите поиск, чтобы заново рассчитать стоимость.</p>{% endif %}
-        <ul>
+        <ul class="list-grid">
             {% for item in plan.items %}
-                <li><a href="{{ item.source_url }}" rel="noreferrer">{{ item.title }}</a>
-                    · {{ item.address|default:"адрес не указан" }} · {{ item.guests }} из {{ item.capacity }} чел.
-                    · {{ item.cost }} BYN · {{ item.source }} · <time datetime="{{ item.fetched_at }}">{{ item.fetched_at }}</time>
+                <li>{% include "accommodations/card.html" %}
+                    <small>{{ item.source }} · <time datetime="{{ item.fetched_at }}">{{ item.fetched_at }}</time></small>
                     {% if item.max_guests %}· максимум {{ item.max_guests }} гостей{% endif %}
                     {% if item.sleeping_places %}· спальных мест {{ item.sleeping_places }}{% endif %}
                     {% if item.included_guests %}· в тарифе {{ item.included_guests }}{% endif %}
                     {% if item.extra_guest_price %}· доплата за гостя {{ item.extra_guest_price }} BYN {% if item.price_unit == "night" %}за ночь{% else %}за проживание{% endif %}{% endif %}
-                    {% if item.availability == "unknown" %}· доступность на даты неизвестна{% endif %}
                 </li>
             {% endfor %}
         </ul>

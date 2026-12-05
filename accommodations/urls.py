@@ -13,6 +13,7 @@ urlpatterns = [
     path("search/brave/", views.search_brave, name="search_brave"),
     path("walking/", views.calculate_walking, name="walking"),
     path("listings/<int:listing_id>/coordinates/", views.CoordinatesView.as_view(), name="coordinates"),
+    path("listings/<int:listing_id>/photo/", views.ListingPhotoView.as_view(), name="photo"),
     path("runs/<int:run_id>/", views.results, name="results"),
     path("runs/<int:run_id>/plans/<int:index>/save/", views.save, name="save"),
     path("runs/<int:run_id>/plans/<int:index>/walking/", views.comparison_walking, name="comparison_walking"),

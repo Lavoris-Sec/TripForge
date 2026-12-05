@@ -14,6 +14,9 @@ from django.views.generic import FormView
 
 from accommodations.models import AccommodationPlan
 from accommodations.services import criteria_snapshot
+from itineraries.models import Journey
+from itineraries.planning import estimates
+from itineraries.services import journey_route
 from trips.models import MemberStatus, TripRole
 from trips.services import lock_trip_for, trip_membership
 
@@ -35,11 +38,13 @@ def budget(request, trip_id):
     housing = AccommodationPlan.objects.filter(trip=trip).select_related("run").first()
     if housing and housing.run.criteria != criteria_snapshot(trip):
         housing = None
+    estimate = estimates(trip, journey_route(trip, Journey.objects.filter(trip=trip).first()))
     return render(request, "collaboration/budget.html", {
         "trip": trip, "organizer": membership.role == TripRole.ORGANIZER,
         "categories": [(label, amounts.get(value), actual.get(value, Decimal(0))) for value, label in Category.choices],
         "planned": sum(amounts.values(), Decimal(0)), "actual": sum(actual.values(), Decimal(0)),
         "housing": housing,
+        **{f"estimate_{key}": value for key, value in estimate.items()},
     })
 
 

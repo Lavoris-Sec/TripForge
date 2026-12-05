@@ -75,6 +75,9 @@ TRIPFORGE_INTELLIGENCE_ENABLED = os.environ.get('TRIPFORGE_INTELLIGENCE_ENABLED'
 TRIPFORGE_HOUSING_INDEX_DOMAINS = frozenset(
     part.strip().lower() for part in os.environ.get('TRIPFORGE_HOUSING_INDEX_DOMAINS', '').split(',') if part.strip()
 )
+TRIPFORGE_HOUSING_IMAGE_DOMAINS = frozenset(
+    part.strip().lower() for part in os.environ.get('TRIPFORGE_HOUSING_IMAGE_DOMAINS', '').split(',') if part.strip()
+)
 
 
 def bounded_setting(name, default, ceiling):

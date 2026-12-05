@@ -1,0 +1,9 @@
+{% if item.photo_url %}<img class="housing-photo" src="{{ item.photo_url }}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">{% endif %}
+<a href="{{ item.source_url }}" rel="noreferrer" title="{{ item.title }}">{{ item.display_title }}</a>
+<p>{{ item.address|default:"Адрес уточняется" }} · {{ item.guests }} чел.{% if item.capacity and item.capacity != item.guests %} из {{ item.capacity }}{% endif %}</p>
+<p>
+    {% if item.base_nightly != None %}{% if item.price_from %}от {% endif %}{{ item.base_nightly|floatformat:2 }} BYN за ночь по тарифу ·
+    {% elif item.average_nightly != None %}{{ item.average_nightly|floatformat:2 }} BYN за ночь в среднем · {% endif %}
+    <strong>{{ item.cost|floatformat:2 }} BYN за весь период</strong>
+</p>
+<p>{% if item.availability == "available" %}Доступно по данным источника{% elif item.availability == "unavailable" %}Недоступно по данным источника{% else %}Доступность на даты уточняется{% endif %}</p>

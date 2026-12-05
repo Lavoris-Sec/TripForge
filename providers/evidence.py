@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from .contracts import Availability, HousingType, Provenance
 from .imports import normalize_listing
+from .names import short_name
 from .tavily import plain_text
 
 MONEY = re.compile(
@@ -72,7 +73,8 @@ def evidenced_date(value, text):
 
 def _deal_end(text):
     phrases = {}
-    for match in re.finditer(r"\b(?:акция|предложение|скидка|купон)\s+(?:действ\w+\s+)?(?:до|по)\s+"
+    for match in re.finditer(r"\b(?:акция|предложение|скидка|купон)\s+(?:действ\w+\s+)?"
+                             r"(?:с\s+(?:\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})\s+)?(?:до|по)\s+"
                              r"(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?!\d)", text, re.I):
         raw = match[1]
         value = "-".join(reversed(raw.split("."))) if "." in raw else raw
@@ -80,6 +82,15 @@ def _deal_end(text):
         if validity:
             phrases[validity] = match[0]
     return next(iter(phrases.items())) if len(phrases) == 1 else (None, "")
+
+
+def _deal_start(text):
+    match = re.search(r"\b(?:акция|предложение|скидка|купон)\s+(?:действ\w+\s+)?с\s+"
+                      r"(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?!\d)", text, re.I)
+    if not match:
+        return None
+    raw = match[1]
+    return evidenced_date("-".join(reversed(raw.split("."))) if "." in raw else raw, match[0])
 
 
 def _prices(text):
@@ -444,7 +455,7 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
     if kind == "place":
         category = next((label for label, pattern in PLACE_WORDS.items() if re.search(pattern, name, re.I)), None)
         if category and len(name.split()) >= 2:
-            place = {"name": name, "category": category, "source_url": hit.url, "address": address or "",
+            place = {"name": short_name(name, 100), "category": category, "source_url": hit.url, "address": address or "",
                      "latitude": lat, "longitude": lon, "source": hit.provider}
             hours = _literal(row.get("hours"), hit.text, 50)
             if hours and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d\s*[-–]\s*(?:[01]\d|2[0-3]):[0-5]\d", hours):
@@ -461,9 +472,10 @@ def verify_hit(criteria, hit, topics, row, *, rub_rate=None):
             validity, literal_terms = _deal_end(text)
         if validity and literal_terms:
             card["valid_until"] = validity.isoformat()
-            if validity >= criteria.check_out:
-                deal = {"title": name, "source_url": hit.url, "price": amount if currency == "BYN" else None,
-                        "valid_until": validity, "terms": literal_terms}
+            valid_from = _deal_start(text)
+            if validity >= criteria.check_out and (valid_from is None or valid_from <= criteria.check_in):
+                deal = {"title": short_name(name, 100), "source_url": hit.url, "price": amount if currency == "BYN" else None,
+                        "valid_from": valid_from, "valid_until": validity, "terms": literal_terms}
     if hit.provider != "tavily" or hit.enrichment:
         # Additional providers supply evidence to validate facts during this run.
         # Retain derived fields and publisher links instead of their excerpts.
