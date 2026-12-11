@@ -10,6 +10,9 @@ RUN python -m pip install --no-cache-dir -r requirements.txt \
     && chown tripforge:tripforge /app
 
 COPY --chown=tripforge:tripforge . .
+
+RUN sed -i 's/\r$//' /app/entrypoint.sh && chmod +x /app/entrypoint.sh
+
 USER tripforge
 EXPOSE 8000
-CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "2"]
+CMD ["/app/entrypoint.sh"]
