@@ -6,6 +6,8 @@ class TelegramLink(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="telegram_link")
     telegram_id = models.PositiveBigIntegerField(unique=True)
     linked_at = models.DateTimeField(auto_now_add=True)
+    password_reset_requested_at = models.DateTimeField(null=True, blank=True)
+    password_reset_pending = models.BooleanField(default=False)
 
 
 class TelegramLinkCode(models.Model):

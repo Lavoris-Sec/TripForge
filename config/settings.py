@@ -59,6 +59,8 @@ TRIPFORGE_OVERPASS_INSTANCE = os.environ.get('TRIPFORGE_OVERPASS_INSTANCE') or '
 TRIPFORGE_PHOTON_ENABLED = os.environ.get('TRIPFORGE_PHOTON_ENABLED') == '1'
 TRIPFORGE_ADDRESS_OVERPASS_INSTANCE = os.environ.get('TRIPFORGE_ADDRESS_OVERPASS_INSTANCE', 'dresel-europe').strip()
 TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
+PASSWORD_RESET_TIMEOUT = 15 * 60
+TRIPFORGE_TELEGRAM_BOT_USERNAME = os.environ.get('TRIPFORGE_TELEGRAM_BOT_USERNAME', '').strip().lstrip('@')
 BRAVE_SEARCH_API_KEY = os.environ.get('BRAVE_SEARCH_API_KEY', '').strip()
 TAVILY_API_KEY = os.environ.get('TAVILY_API_KEY', '').strip()
 EXA_API_KEY = os.environ.get('EXA_API_KEY', '').strip()
@@ -72,6 +74,8 @@ TRIPFORGE_FIRECRAWL_DOMAINS = frozenset(
 GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '').strip()
 GEMINI_MODEL = os.environ.get('GEMINI_MODEL', '').strip() or 'gemini-3.1-flash-lite'
 TRIPFORGE_INTELLIGENCE_ENABLED = os.environ.get('TRIPFORGE_INTELLIGENCE_ENABLED') == '1'
+TRIPFORGE_CODEX_REFINEMENT_ENABLED = DEBUG and os.environ.get('TRIPFORGE_CODEX_REFINEMENT_ENABLED') == '1'
+TRIPFORGE_OPERATOR_REFINEMENT_ENABLED = os.environ.get('TRIPFORGE_OPERATOR_REFINEMENT_ENABLED') == '1'
 TRIPFORGE_HOUSING_INDEX_DOMAINS = frozenset(
     part.strip().lower() for part in os.environ.get('TRIPFORGE_HOUSING_INDEX_DOMAINS', '').split(',') if part.strip()
 )
@@ -183,6 +187,11 @@ if DB_ENGINE == 'postgresql':
     db_password = os.environ.get('POSTGRES_PASSWORD', '')
     if not all((db_name, db_user, db_password)):
         raise ImproperlyConfigured('PostgreSQL requires POSTGRES_DB, POSTGRES_USER and POSTGRES_PASSWORD.')
+    postgres_options = {'connect_timeout': 5}
+    for option in ('sslmode', 'channel_binding'):
+        value = os.environ.get(f'POSTGRES_{option.upper()}', '').strip()
+        if value:
+            postgres_options[option] = value
     DATABASES['default'] = {
         'ENGINE': 'django.db.backends.postgresql',
         'NAME': db_name,
@@ -190,7 +199,7 @@ if DB_ENGINE == 'postgresql':
         'PASSWORD': db_password,
         'HOST': os.environ.get('POSTGRES_HOST') or 'localhost',
         'PORT': os.environ.get('POSTGRES_PORT') or '5432',
-        'OPTIONS': {'connect_timeout': 5},
+        'OPTIONS': postgres_options,
     }
 elif DB_ENGINE != 'sqlite':
     raise ImproperlyConfigured('TRIPFORGE_DB_ENGINE must be sqlite or postgresql.')

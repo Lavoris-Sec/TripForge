@@ -4,6 +4,7 @@
 <section class="panel">
     <h1>Привязка Telegram</h1>
     {% if not enabled %}<p>Telegram-бот отключён.</p>{% endif %}
+    {% if start_url %}<p><a class="button" rel="noreferrer" href="{{ start_url }}">Открыть TripForge в Telegram</a></p>{% endif %}
     {% if link %}
         <p>Telegram привязан {{ link.linked_at }}.</p>
         <form method="post" action="{% url 'telegram_bot:unlink' %}">
@@ -12,7 +13,8 @@
         </form>
     {% elif enabled %}
         {% if code %}
-            <p>Отправьте команду в личном чате с ботом. Код действует 10 минут.</p>
+            <p>{% if start_url %}В Telegram нажмите «Запустить». Если кнопка недоступна, скопируйте команду в личный чат.
+                {% else %}Отправьте команду в личном чате с ботом.{% endif %} Код действует 10 минут.</p>
             <label for="telegram-link-command">Команда для бота</label>
             <div class="copy-command">
                 <input id="telegram-link-command" type="text" value="/link {{ code }}" readonly spellcheck="false">

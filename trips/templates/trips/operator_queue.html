@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Служебное уточнение — TripForge{% endblock %}
+{% block content %}
+<section class="panel">
+    <h1>Служебное уточнение</h1>
+    <ul class="list-grid">
+        {% for membership in pending %}
+            <li><a href="{% url 'trips:manual_reserve' membership.trip_id %}">{{ membership.trip.title }}</a>
+                <p>{{ membership.trip.search_city }} · {{ membership.trip.start_date }} — {{ membership.trip.end_date }}</p>
+            </li>
+        {% empty %}
+            <li>Нет поездок с ожидающим уточнением.</li>
+        {% endfor %}
+    </ul>
+</section>
+{% endblock %}

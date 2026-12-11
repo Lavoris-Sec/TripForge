@@ -27,6 +27,69 @@ document.addEventListener("submit", (event) => {
 
 window.addEventListener("pageshow", resetPendingForms);
 
+const manualReserve = document.querySelector("[data-manual-reserve]");
+if (manualReserve) {
+    const copy = manualReserve.querySelector("[data-reserve-copy]");
+    const paste = manualReserve.querySelector("[data-reserve-paste]");
+    const prompt = manualReserve.querySelector("[data-reserve-prompt]");
+    const reply = manualReserve.querySelector('[name="source_notes"]');
+    const status = manualReserve.querySelector("[data-reserve-status]");
+    copy.hidden = false;
+    paste.hidden = false;
+    copy.addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(prompt.value);
+            status.textContent = "Запрос скопирован.";
+        } catch {
+            prompt.closest("details").open = true;
+            prompt.focus();
+            prompt.select();
+            status.textContent = "Запрос выделен. Нажмите Ctrl+C.";
+        }
+    });
+    paste.addEventListener("click", async () => {
+        try {
+            const text = await navigator.clipboard.readText();
+            if (!text.trim()) {
+                status.textContent = "Буфер обмена пуст.";
+                return;
+            }
+            if (reply.maxLength >= 0 && text.length > reply.maxLength) {
+                status.textContent = "Ответ слишком длинный. Скопируйте только JSON.";
+                return;
+            }
+            reply.value = text;
+            reply.focus();
+            status.textContent = "Ответ вставлен. Сверьте источники перед импортом.";
+        } catch {
+            reply.focus();
+            status.textContent = "Нажмите Ctrl+V, чтобы вставить ответ.";
+        }
+    });
+}
+
+function showHousingCopyButton() {
+    const button = document.querySelector("[data-copy-housing-query]");
+    if (button) button.hidden = false;
+}
+
+showHousingCopyButton();
+document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-copy-housing-query]");
+    if (!button) return;
+    const section = button.closest("[data-housing-search]");
+    const input = section.querySelector("#housing-search-query");
+    const status = section.querySelector("[data-housing-copy-status]");
+    try {
+        await navigator.clipboard.writeText(input.value);
+        status.textContent = "Параметры скопированы.";
+    } catch {
+        input.focus();
+        input.select();
+        status.textContent = "Параметры выделены. Нажмите Ctrl+C.";
+    }
+});
+
 async function generateTrip(form, progress) {
     let finished = false;
     let timer;
@@ -119,6 +182,42 @@ if (createForm) {
 }
 
 const copyCommand = document.querySelector("[data-copy-command]");
+const refinement = document.querySelector("[data-refinement-status]");
+if (refinement) {
+    let remaining = 110;
+    const pollRefinement = async () => {
+        try {
+            const response = await fetch(refinement.dataset.refinementStatus, {cache: "no-store"});
+            if (response.ok && !response.redirected) {
+                const {status, operator_pending: operatorPending, generation_pending: generationPending} = await response.json();
+                if (!generationPending && refinement.hasAttribute("data-generation-pending")) {
+                    location.reload();
+                    return;
+                }
+                if (!generationPending && !operatorPending && !["queued", "running"].includes(status)) {
+                    const detail = await fetch(location.href, {cache: "no-store"});
+                    if (detail.ok && !detail.redirected) {
+                        const page = new DOMParser().parseFromString(await detail.text(), "text/html");
+                        for (const id of ["trip-refinement", "housing", "schedule"]) {
+                            const current = document.getElementById(id);
+                            const updated = page.getElementById(id);
+                            if (updated) current?.replaceWith(updated);
+                            else if (id === "trip-refinement") current?.remove();
+                        }
+                        showHousingCopyButton();
+                        return;
+                    }
+                }
+            }
+        } catch {
+            // The preliminary draft is still usable during a failed status request.
+        }
+        if (--remaining > 0) window.setTimeout(pollRefinement, 4000);
+        else refinement.textContent = "Уточнение ещё не получено. Черновик доступен.";
+    };
+    window.setTimeout(pollRefinement, 3000);
+}
+
 if (copyCommand) {
     const command = document.getElementById("telegram-link-command");
     const status = document.getElementById("telegram-copy-status");

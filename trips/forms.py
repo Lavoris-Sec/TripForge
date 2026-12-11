@@ -56,10 +56,11 @@ class TripForm(forms.ModelForm):
         self.fields["car_count"].required = False
         self.fields["fuel_distance_km"].help_text = "Пустое поле берёт расстояние маршрута. Ручной пробег уже включает все участки."
         self.fields["food_days"].help_text = "Пустое поле учитывает все календарные дни поездки."
-        if self.instance._state.adding:
-            today = timezone.localdate().isoformat()
-            self.fields["start_date"].widget.attrs["min"] = today
-            self.fields["end_date"].widget.attrs["min"] = today
+        today = timezone.localdate()
+        if self.instance._state.adding or self.instance.start_date >= today:
+            self.fields["start_date"].widget.attrs["min"] = today.isoformat()
+        if self.instance._state.adding or self.instance.end_date >= today:
+            self.fields["end_date"].widget.attrs["min"] = today.isoformat()
         self.fields["end_date"].widget.attrs["data-after"] = self["start_date"].id_for_label
         for role in ("origin", "destination"):
             self.fields[f"{role}_point"].help_text = "Необязательно. Улица и дом, учреждение, вокзал, гостиница или достопримечательность."
@@ -77,6 +78,13 @@ class TripForm(forms.ModelForm):
 
     def clean(self):
         data = super().clean()
+        editing = not self.instance._state.adding
+        if editing:
+            for field in ("origin_point", "destination_point", "interests"):
+                if self.add_prefix(field) not in self.data:
+                    data[field] = self.initial[field]
+            if "_trip_form" not in self.data and self.add_prefix("housing_types") not in self.data:
+                data["housing_types"] = self.initial["housing_types"]
         data["car_count"] = data.get("car_count") or self.instance.car_count
         # Older callers may omit the new optional controls entirely.
         for field in PLANNING_FIELDS:
@@ -93,7 +101,7 @@ class TripForm(forms.ModelForm):
             city, inferred_point = split_endpoint(data[role])
             point_field = f"{role}_point"
             point = " ".join((data.get(point_field) or inferred_point).split())
-            if not city or any(char in city for char in "<>"):
+            if not any(char.isalpha() for char in city) or any(char in city for char in "<>"):
                 self.add_error(role, "Укажите город. Адрес или учреждение можно вписать в поле точки.")
             if any(char in point for char in "<>"):
                 self.add_error(point_field, "Укажите точку без угловых скобок.")
@@ -107,10 +115,17 @@ class TripForm(forms.ModelForm):
                 if coordinates is not None:
                     self.verified_points[role] = coordinates
         start, end = data.get("start_date"), data.get("end_date")
-        if start is not None and self.instance._state.adding and start < timezone.localdate():
-            self.add_error("start_date", "Для новой поездки дата начала должна быть сегодня или позже.")
+        if start is not None and start < timezone.localdate() and (not editing or start != self.instance.start_date):
+            self.add_error("start_date", "Дата начала должна быть сегодня или позже.")
+        if end is not None and editing and end != self.instance.end_date and end < timezone.localdate():
+            self.add_error("end_date", "Новая дата выезда должна быть сегодня или позже.")
         if start is not None and end is not None and end <= start:
             self.add_error("end_date", "Дата выезда должна быть позже даты заезда.")
+        if start is not None and end is not None and end > start and data.get("food_days"):
+            if data["food_days"] > (end - start).days + 1 and (not editing or "food_days" in self.changed_data
+                                                                or start != self.instance.start_date
+                                                                or end != self.instance.end_date):
+                self.add_error("food_days", "Количество дней питания превышает длительность поездки.")
         budget, housing = data.get("budget"), data.get("housing_budget")
         if budget is not None and housing is not None and data.get("budget_mode"):
             total = budget

@@ -27,6 +27,7 @@ from providers import dadata
 
 from . import intelligence, pipeline, services
 from .forms import HousingModeForm, PreferenceForm, TripDescriptionForm, TripForm
+from .housing_links import housing_search_links, source_link
 from .models import MemberStatus, PipelineRun, Preference, TripRole
 
 
@@ -54,7 +55,7 @@ class TripCreateView(LoginRequiredMixin, FormView):
             return self.form_invalid(form)
         trip = services.create_trip(self.request.user, form)
         if self.request.POST.get("generate") == "1":
-            pipeline.generate(self.request.user, trip.pk, mode=mode_form.cleaned_data["search_mode"])
+            pipeline.request_generation(self.request.user, trip.pk, mode=mode_form.cleaned_data["search_mode"])
         return redirect("trips:detail", pk=trip.pk)
 
 
@@ -66,8 +67,8 @@ class TripDescriptionView(LoginRequiredMixin, FormView):
     def form_valid(self, form):
         try:
             initial = intelligence.describe(self.request.user, form.cleaned_data["description"], TripForm())
-        except GeminiUnavailable as error:
-            form.add_error(None, str(error))
+        except GeminiUnavailable:
+            form.add_error(None, "Разбор описания временно недоступен. Заполните обычную форму поездки.")
             return self.form_invalid(form)
         return render(self.request, "trips/form.html", {
             "form": TripForm(initial={"max_distance_m": None, **initial}), "from_description": True,
@@ -98,7 +99,7 @@ class TripUpdateView(LoginRequiredMixin, OrganizerTripMixin, UpdateView):
     def form_valid(self, form):
         response = super().form_valid(form)
         changed_roles = [role for role in ("origin", "destination")
-                         if role in form.changed_data or f"{role}_point" in form.changed_data]
+                         if self.object.endpoint(role) != (form.initial[role], form.initial[f"{role}_point"])]
         if changed_roles:
             updates = {f"{role}_{axis}": None for role in changed_roles for axis in ("latitude", "longitude")}
             journey = Journey.objects.filter(trip=self.object).first()
@@ -107,6 +108,11 @@ class TripUpdateView(LoginRequiredMixin, OrganizerTripMixin, UpdateView):
                 Journey.objects.filter(pk=journey.pk).update(route={}, point_sources=sources, **updates)
         services.save_verified_points(self.object, form.verified_points)
         if form.has_changed():
+            self.object.pipeline_runs.filter(status=PipelineRun.Status.QUEUED).update(
+                status=PipelineRun.Status.FAILED, finished_at=timezone.now(), operator_pending=False,
+            )
+            self.object.pipeline_runs.exclude(refinement_status="").update(refinement_status="", refinement={})
+            self.object.pipeline_runs.filter(operator_pending=True).update(operator_pending=False)
             notify_trip(self.object, "Параметры поездки изменены.", actor=self.request.user)
         return response
 
@@ -149,9 +155,22 @@ def trip_detail(request, pk):
     costs = [stop.place.cost for day in days for stop in day.stops.all() if stop.place.cost is not None]
     alternatives = []
     now = timezone.now()
+    refinement = latest.refinement if latest and latest.refinement_status == PipelineRun.RefinementStatus.COMPLETE else {}
+    housing_sources, other_sources = [], []
+    operator_sources = latest.refinement.get("operator_sources", []) if latest else []
+    for item in [*refinement.get("sources", []), *operator_sources]:
+        if link := source_link(item["url"], trip=trip):
+            if link not in housing_sources:
+                housing_sources.append(link)
+        else:
+            other_sources.append(item)
     if housing_run:
-        ranked = sorted(housing_run.plans, key=lambda item: not item["labels"])
-        alternatives = [dated_snapshot(item, now) for item in ranked[:3]]
+        preferred = refinement.get("housing_choice", -1) if latest and latest.housing_search_id == housing_run.pk else -1
+        if preferred >= 0 and (preferred >= len(housing_run.plans)
+                               or dated_snapshot(housing_run.plans[preferred], now)["quote_expired"]):
+            preferred = -1
+        ranked = sorted(enumerate(housing_run.plans), key=lambda pair: (pair[0] != preferred, not pair[1]["labels"]))
+        alternatives = [dict(dated_snapshot(item, now), suggested=index == preferred) for index, item in ranked[:3]]
     houses, selected = {}, []
     housing_state = None
     if plan:
@@ -181,15 +200,20 @@ def trip_detail(request, pk):
     }
     known = [budget[key] for key in ("housing", "activities", "transport", "food") if budget[key] is not None]
     budget["known_total"] = sum(known) if known else None
+    has_current_housing = (housing_state and not housing_state["quote_expired"]) or any(
+        not item["quote_expired"] for item in alternatives
+    )
     response = render(request, "trips/detail.html", {
         "trip": trip, "organizer": organizer,
-        "pipeline_run": latest,
+        "pipeline_run": latest, "refinement": refinement,
         "map_data": {"markers": [*markers, *list(houses.values())[:40], *place_markers], "line": route.get("points", [])},
         "route": route,
         "route_supported": profile is not None, "missing_points": missing_points,
         "origin_endpoint": trip.endpoint("origin"), "destination_endpoint": trip.endpoint("destination"),
         "housing_run": housing_run, "housing_plan": plan, "housing_cards": selected, "alternatives": alternatives,
         "housing_state": housing_state,
+        "housing_sources": housing_sources, "other_sources": other_sources,
+        "housing_links": housing_search_links(trip) if not trip.is_demo and trip.search_city and not has_current_housing else None,
         "places": places[:6],
         "deals": list(routing.trip_deals(trip)[:6]),
         "days": days, "budget": budget,
@@ -206,8 +230,16 @@ def trip_detail(request, pk):
 @require_safe
 def pipeline_status(request, pk):
     trip = services.trip_membership(request.user, pk).trip
-    template = "trips/pipeline_status.html" if request.GET.get("progress") == "1" else "trips/pipeline_diagnostics.html"
-    return render(request, template, {"trip": trip, "pipeline_run": trip.pipeline_runs.first()})
+    latest = trip.pipeline_runs.first()
+    if request.GET.get("refinement") == "1":
+        response = {"status": latest.refinement_status if latest else "",
+                    "operator_pending": bool(latest and latest.operator_pending)}
+        if latest and latest.status in pipeline.ACTIVE_RUNS:
+            response["generation_pending"] = True
+        return JsonResponse(response)
+    show_diagnostics = request.user.is_staff and request.GET.get("progress") != "1"
+    template = "trips/pipeline_diagnostics.html" if show_diagnostics else "trips/pipeline_status.html"
+    return render(request, template, {"trip": trip, "pipeline_run": latest})
 
 
 @login_required
@@ -219,8 +251,8 @@ def generate_trip(request, pk):
         messages.error(request, "Выберите один из доступных режимов поиска.")
         return redirect("trips:detail", pk=pk)
     try:
-        pipeline.generate(request.user, pk, mode=mode_form.cleaned_data["search_mode"],
-                          continuation=request.POST.get("continue_search") == "1")
+        pipeline.request_generation(request.user, pk, mode=mode_form.cleaned_data["search_mode"],
+                                    continuation=request.POST.get("continue_search") == "1")
     except ValueError as error:
         messages.warning(request, str(error))
     return redirect("trips:detail", pk=pk)

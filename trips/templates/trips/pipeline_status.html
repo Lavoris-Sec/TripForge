@@ -1,4 +1,6 @@
-{% if pipeline_run and pipeline_run.status == "running" %}
+{% if pipeline_run and pipeline_run.status == "queued" %}
+    <p>Параметры сохранены. Поиск скоро начнётся.</p>
+{% elif pipeline_run and pipeline_run.status == "running" %}
     <p>Формируем путешествие. Подождите немного.</p>
     {% if pipeline_run.housing_search_id %}
         <p>Сохраняем план и предварительный бюджет.</p>

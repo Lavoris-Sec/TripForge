@@ -29,6 +29,15 @@
     </div>
     {% if organizer %}<p><a href="{% url 'trips:edit' trip.pk %}">Редактировать поездку</a></p>{% endif %}
 </header>
+{% if pipeline_run.refinement_status or pipeline_run.operator_pending or pipeline_run.status == "queued" or pipeline_run.status == "running" %}
+    <div id="trip-refinement"
+        {% if pipeline_run.refinement_status == "queued" or pipeline_run.refinement_status == "running" or pipeline_run.operator_pending or pipeline_run.status == "queued" or pipeline_run.status == "running" %}
+            data-refinement-status="{% url 'trips:pipeline_status' trip.pk %}?refinement=1"
+            {% if pipeline_run.status == "queued" or pipeline_run.status == "running" %}data-generation-pending{% endif %}
+        {% endif %} aria-live="polite">
+        {% include "trips/refinement.html" %}
+    </div>
+{% endif %}
 <nav class="nav-links trip-links" aria-label="Разделы поездки">
     <a href="#route">Маршрут</a>
     <a href="#housing">Жильё</a>
@@ -76,6 +85,7 @@
         <ul class="list-grid">
             {% for alternative in alternatives %}
                 <li><strong>{{ alternative.total }} BYN</strong>{% if alternative.estimated_price %} · предварительно{% endif %}
+                    {% if alternative.suggested %}<p>Рекомендация для сравнения</p>{% endif %}
                     <p>{{ alternative.items|length }} объект(а){% if alternative.items|length > 1 %} · {{ alternative.diameter_m|distance_km }} по прямой{% endif %}</p>
                     <p>{% for item in alternative.items %}{{ item.guests }} чел. — {{ item.title }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>
                     {% if alternative.quote_expired %}<p>Тариф устарел.</p>{% endif %}
@@ -83,6 +93,8 @@
             {% endfor %}
         </ul>
         <a href="{% url 'accommodations:results' trip.pk housing_run.pk %}">Сравнить и выбрать вариант</a>
+    {% elif pipeline_run.status == "queued" or pipeline_run.status == "running" %}
+        <p>Подбираем варианты размещения.</p>
     {% elif pipeline_run %}
         <p>Подходящее жильё пока не найдено. Проверьте бюджет, продолжите поиск или добавьте предложение вручную.</p>
         {% for diagnostic in housing_run.source_diagnostics %}
@@ -96,9 +108,28 @@
         <p>Запустите формирование, чтобы подобрать жильё.</p>
     {% endif %}
     {% if housing_run %}<p><a href="{% url 'accommodations:results' trip.pk housing_run.pk %}">Предложения и источники жилья</a></p>{% endif %}
+    {% if housing_sources %}
+        <h3>Ссылки на жильё</h3>
+        <ul>{% for item in housing_sources %}<li><a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.title }}</a></li>{% endfor %}</ul>
+        <p>Проверьте цену и доступность на выбранные даты на сайте площадки.</p>
+    {% endif %}
+    {% if housing_links %}
+        <div data-housing-search>
+            <h3>Поиск жилья на площадках</h3>
+            <ul>{% for item in housing_links.sites %}
+                <li><a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.title }}</a> · {{ item.hint }}</li>
+            {% endfor %}</ul>
+            <label for="housing-search-query">Параметры для ручного поиска</label>
+            <div class="copy-command">
+                <input type="text" id="housing-search-query" value="{{ housing_links.query }}" readonly>
+                <button type="button" class="button secondary" data-copy-housing-query hidden>Скопировать запрос</button>
+            </div>
+            <small data-housing-copy-status aria-live="polite"></small>
+        </div>
+    {% endif %}
     <p><a href="{% url 'accommodations:housing' trip.pk %}">Управление жильём</a>{% if organizer %} · <a href="{% url 'accommodations:offer' trip.pk %}">Добавить предложение</a>{% endif %}</p>
-    {% if organizer and trip.search_city and not trip.is_demo %}
-        <p><a href="{% url 'trips:manual_reserve' trip.pk %}">Дополнительный ручной поиск и импорт</a></p>
+    {% if request.user.is_staff and trip.search_city and not trip.is_demo %}
+        <p><a href="{% url 'trips:manual_reserve' trip.pk %}">Служебное уточнение</a></p>
     {% endif %}
 </section>
 <section class="panel" id="leisure">
@@ -137,6 +168,10 @@
             {% else %}<p>Посещения на этот день пока не добавлены.</p>{% endif %}
         </details>
     {% empty %}<p>Черновик плана пока не сформирован.</p>{% endfor %}
+    {% if refinement.schedule %}
+        <h3>Идеи для свободного времени</h3>
+        <ul>{% for item in refinement.schedule %}<li>День {{ item.day }} · {{ item.activity }}</li>{% endfor %}</ul>
+    {% endif %}
     <p><a href="{% url 'itineraries:itinerary' trip.pk %}">Открыть план по дням</a></p>
 </section>
 <section class="panel" id="budget">
@@ -186,7 +221,7 @@
     {% endif %}
     {% if organizer %}<p><a href="{% url 'trips:delete' trip.pk %}">Удалить поездку</a></p>{% endif %}
 </section>
-{% if pipeline_run and pipeline_run.status != "running" %}
+{% if request.user.is_staff and pipeline_run and pipeline_run.status != "running" and pipeline_run.status != "queued" %}
     <details class="panel trip-diagnostics">
         <summary>Диагностика поиска</summary>
         {% include "trips/pipeline_diagnostics.html" %}

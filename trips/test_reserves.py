@@ -16,7 +16,9 @@ from providers.fallback import FallbackManager
 from providers.heigit import RoutingUnavailable
 from providers.http import ProviderResponseError
 
-from .models import Trip, TripMember, TripRole
+from .management.commands.run_tripforge_operator import process_next
+from .models import OperatorHeartbeat, PipelineRun, Trip, TripMember, TripRole
+from .operator_service import draft_snapshot, pending_requests, response_context, submit_desktop
 
 
 @override_settings(SECURE_SSL_REDIRECT=False)
@@ -121,12 +123,24 @@ class ReserveTests(TestCase):
     def test_manual_reserve_updates_housing_without_regenerating_draft(self):
         trip = self.create_trip()
         url = reverse("trips:manual_reserve", args=[trip.pk])
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
         record = {"kind": "housing", "url": "https://example.com/object/12345", "title": "Квартира, Минск",
                   "quote": "Минск, квартира 100 BYN за ночь, до 3 гостей."}
-        self.assertContains(self.client.get(url), "Ручной резерв поиска")
-        response = self.client.post(url, {"verified": "on", "source_notes": json.dumps({"items": [
+        reserve = self.client.get(url)
+        self.assertContains(reserve, "Ручной резерв поиска")
+        self.assertContains(reserve, 'href="https://gemini.google.com/app"')
+        self.assertContains(reserve, "data-reserve-copy")
+        self.assertContains(reserve, "data-reserve-paste")
+        stamp = reserve.context["form"]["draft"].value()
+        payload = json.dumps({"items": [
             record, {**record, "url": "https://google.com/search?q=trip"},
-        ]})})
+        ]})
+        fenced = f"```json\n{payload}\n```"
+        self.assertEqual(self.client.post(url, {"source_notes": fenced, "draft": stamp}).status_code, 200)
+        self.assertFalse(SourceListing.objects.filter(trip=trip).exists())
+        response = self.client.post(url, {"verified": "on", "source_notes": fenced, "draft": stamp})
         self.assertRedirects(response, reverse("trips:detail", args=[trip.pk]))
         self.assertEqual(SourceListing.objects.get(trip=trip).source, "manual_reserve")
         self.assertEqual(SearchRun.objects.get(trip=trip).plans[0]["items"][0]["capacity"], 3)
@@ -134,6 +148,134 @@ class ReserveTests(TestCase):
         TripMember.objects.create(trip=trip, user=self.other, role=TripRole.MEMBER)
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(url).status_code, 404)
+
+    @override_settings(TRIPFORGE_OPERATOR_REFINEMENT_ENABLED=True, TRIPFORGE_CODEX_REFINEMENT_ENABLED=False)
+    @patch("trips.pipeline._route", return_value=None)
+    @patch("trips.pipeline._discover")
+    @patch("trips.pipeline._locate", return_value=({}, None, {}))
+    def test_operator_updates_visitor_draft_without_a_chat_link(self, locate, discover, route):
+        from providers.contracts import SearchResult
+        from .intelligence import Discoveries
+
+        discover.return_value = (SearchResult(), [], Discoveries(SearchResult()))
+        trip = self.create_trip()
+        self.other.is_staff = True
+        self.other.save(update_fields=["is_staff"])
+        TripMember.objects.create(trip=trip, user=self.other, role=TripRole.MEMBER)
+        self.client.post(reverse("trips:generate", args=[trip.pk]))
+        detail = reverse("trips:detail", args=[trip.pk])
+        reserve_url = reverse("trips:manual_reserve", args=[trip.pk])
+        queue_url = reverse("trips:operator_queue")
+        status_url = reverse("trips:pipeline_status", args=[trip.pk]) + "?refinement=1"
+        self.assertEqual(self.client.get(status_url).json(), {"status": "", "operator_pending": True})
+        self.assertContains(self.client.get(detail), "Уточняем варианты и план")
+        self.assertNotContains(self.client.get(detail), reserve_url)
+        self.assertEqual(self.client.get(queue_url).status_code, 404)
+        self.assertEqual(self.client.get(reserve_url).status_code, 404)
+        staff = Client()
+        staff.force_login(self.other)
+        self.assertContains(staff.get(queue_url), reserve_url)
+        stamp = staff.get(reserve_url).context["form"]["draft"].value()
+        self.assertEqual(self.client.post(reserve_url, {"draft": stamp}).status_code, 404)
+        self.assertEqual(staff.post(reserve_url, {"draft": "invalid", "verified": "on",
+                                                "source_notes": '{"items":[]}'}).status_code, 200)
+        record = {"kind": "housing", "url": "https://example.com/object/12345", "title": "Квартира, Минск",
+                  "quote": "Минск, квартира 100 BYN за ночь, до 3 гостей."}
+        response = staff.post(reserve_url, {"draft": stamp, "verified": "on", "source_notes": json.dumps({"items": [record]})})
+        self.assertRedirects(response, detail)
+        self.assertEqual(self.client.get(status_url).json(), {"status": "complete", "operator_pending": False})
+        self.assertContains(self.client.get(detail), "Сравнение размещения")
+        self.assertNotContains(staff.get(queue_url), reserve_url)
+        self.assertEqual(PipelineRun.objects.get(trip=trip).housing_search.plans[0]["items"][0]["capacity"], 3)
+
+    @override_settings(TRIPFORGE_OPERATOR_REFINEMENT_ENABLED=True, TRIPFORGE_CODEX_REFINEMENT_ENABLED=False)
+    @patch("trips.pipeline._route", return_value=None)
+    @patch("trips.pipeline._discover")
+    @patch("trips.pipeline.geocode", side_effect=RoutingUnavailable("offline"))
+    def test_desktop_operator_accepts_queue_before_slow_providers_and_without_staff(self, geocode, discover, route):
+        from providers.contracts import SearchResult
+        from .intelligence import Discoveries
+
+        discover.return_value = (SearchResult(), [], Discoveries(SearchResult()))
+        OperatorHeartbeat.objects.create(pk=1, seen_at=timezone.now())
+        self.form["destination"] = "Коссово"
+        trip = self.create_trip()
+        generate_url = reverse("trips:generate", args=[trip.pk])
+        detail = reverse("trips:detail", args=[trip.pk])
+        self.assertRedirects(self.client.post(generate_url), detail)
+        self.assertRedirects(self.client.post(generate_url), detail)
+        geocode.assert_not_called()
+        run, = pending_requests()
+        self.assertEqual(run.status, PipelineRun.Status.QUEUED)
+        self.assertContains(self.client.get(detail), "Поиск скоро начнётся")
+        self.assertEqual(self.client.get(reverse("trips:operator_queue")).status_code, 404)
+        self.assertIn("Коссово", response_context(trip, "housing"))
+        self.assertNotIn(self.user.username, response_context(trip, "housing"))
+        snapshot = draft_snapshot(trip, run)
+        with self.assertRaisesMessage(ValueError, "Дождитесь предварительного расчёта"):
+            submit_desktop(run.pk, snapshot, "{}", verified=True)
+
+        self.assertTrue(process_next())
+        run.refresh_from_db()
+        self.assertEqual(run.status, PipelineRun.Status.PARTIAL)
+        self.assertEqual(str(trip.journey.destination_longitude), "25.155400")
+        self.assertTrue(run.operator_pending)
+        record = {"kind": "housing", "url": "https://example.com/object/859", "title": "Квартира, Коссово",
+                  "quote": "Коссово, квартира 100 BYN за ночь, до 3 гостей."}
+        self.assertEqual(submit_desktop(run.pk, snapshot, json.dumps({"items": [record]}), verified=True), ([], False))
+        page = self.client.get(detail)
+        self.assertContains(page, "Сравнение размещения")
+        self.assertNotContains(page, "gemini.google.com")
+        self.assertFalse(pending_requests().exists())
+
+    def test_operator_retains_reference_without_price_and_reports_missing_fields(self):
+        self.form["destination"] = "Коссово"
+        trip = self.create_trip()
+        run = PipelineRun.objects.create(trip=trip, requested_by=self.user, operator_pending=True,
+                                         status=PipelineRun.Status.PARTIAL)
+        record = {"kind": "housing", "url": "https://grodno.sutochno.ru/kossovo/1234567",
+                  "title": "Apartment in Kossovo", "quote": "Kossovo. Two separate beds."}
+        wrong_city = {**record, "quote": "Минск. Квартира, 100 BYN за ночь, до 3 гостей."}
+        messages, pending = submit_desktop(
+            run.pk, draft_snapshot(trip, run), json.dumps({"items": [record, wrong_city]}), verified=True,
+        )
+        self.assertFalse(pending)
+        self.assertIn("не хватает: цена, период оплаты, вместимость", messages[0])
+        self.assertIn("нет названия города", messages[1])
+        self.assertFalse(SourceListing.objects.filter(trip=trip).exists())
+        self.assertContains(self.client.get(reverse("trips:detail", args=[trip.pk])), record["url"])
+
+    def test_operator_accepts_explicit_english_nightly_price_and_guest_count(self):
+        self.form["destination"] = "Коссово"
+        trip = self.create_trip()
+        run = PipelineRun.objects.create(trip=trip, requested_by=self.user, operator_pending=True,
+                                         status=PipelineRun.Status.PARTIAL)
+        record = {"kind": "housing", "url": "https://grodno.sutochno.ru/kossovo/1234567",
+                  "title": "Apartment in Kosava", "quote": "Kosava. 100 BYN per night. Designed for one or two people."}
+        self.assertEqual(submit_desktop(
+            run.pk, draft_snapshot(trip, run), json.dumps({"items": [record]}), verified=True,
+        ), ([], False))
+        self.assertEqual(SourceListing.objects.get(trip=trip).capacity, 2)
+
+    def test_operator_retains_verified_hotel_link_without_inventing_a_nightly_rate(self):
+        self.form["destination"] = "Коссово"
+        trip = self.create_trip()
+        run = PipelineRun.objects.create(trip=trip, requested_by=self.user, operator_pending=True,
+                                         status=PipelineRun.Status.PARTIAL)
+        url = "https://zamok-kossovo.by/en/posetitelyam/pitanie-i-prozhivanie/otel-puslovskikh/"
+        entry = {"kind": "housing", "url": url, "title": "Hotel Puslowski — Junior suite",
+                 "quote": "Kossovo. Designed for one or two people. Cost - 265.00 BYN."}
+        wrong_path = {**entry, "url": "https://zamok-kossovo.by/en/novosti/"}
+        notes, pending = submit_desktop(
+            run.pk, draft_snapshot(trip, run), json.dumps({"items": [entry, wrong_path]}), verified=True,
+        )
+        self.assertFalse(pending)
+        self.assertEqual(notes[0], "№1: ссылка сохранена справочно. для расчёта не хватает: период оплаты")
+        self.assertIn("ссылка не сохранена", notes[1])
+        self.assertFalse(SourceListing.objects.filter(trip=trip).exists())
+        page = self.client.get(reverse("trips:detail", args=[trip.pk]))
+        self.assertContains(page, url)
+        self.assertNotContains(page, wrong_path["url"])
 
     @override_settings(TRIPFORGE_INTELLIGENCE_ENABLED=True, TAVILY_API_KEY="fixture-tavily",
                        TRIPFORGE_OVERPASS_ENABLED=False)

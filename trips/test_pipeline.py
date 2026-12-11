@@ -1,6 +1,7 @@
 from datetime import time, timedelta
 from decimal import Decimal
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
@@ -12,6 +13,7 @@ from itineraries.models import Place
 from providers.heigit import RoutingUnavailable
 
 from .models import PipelineRun, Trip, TripMember
+from .refinement import run_next, validate
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, TRIPFORGE_OVERPASS_ENABLED=True, TRIPFORGE_INTELLIGENCE_ENABLED=False)
@@ -27,6 +29,64 @@ class PipelineTests(TestCase):
             "planned_guests": 2, "budget_mode": "total", "budget": "400", "housing_budget": "250",
             "transport": "car", "max_distance_m": 800, "interests": "музеи",
         }
+
+    @override_settings(TRIPFORGE_CODEX_REFINEMENT_ENABLED=True)
+    @patch("trips.refinement.codex_response")
+    @patch("trips.pipeline._route", return_value=None)
+    @patch("trips.pipeline._discover")
+    @patch("trips.pipeline._locate", return_value=({}, None, {}))
+    def test_preliminary_draft_and_local_refinement(self, locate, discover, route, codex):
+        from providers.contracts import SearchResult
+        from .intelligence import Discoveries
+
+        discover.return_value = (SearchResult(), [], Discoveries(SearchResult()))
+        response = self.client.post(reverse("trips:create"), {**self.payload, "generate": "1"}, follow=True)
+        self.assertContains(response, "Черновик доступен")
+        trip = Trip.objects.get()
+        url = reverse("trips:pipeline_status", args=[trip.pk]) + "?refinement=1"
+        self.assertEqual(self.client.get(url).json(), {"status": "queued", "operator_pending": False})
+
+        def result(facts):
+            return validate({"housing_choice": -1, "schedule": [{"day": 1, "activity": "walk"}],
+                             "sources": [{"url": "https://realt.by/listing/1?track=2"},
+                                         {"url": "https://travel.kufar.by/l/grodno/arendovat/kvartiru-na-sutki?bkcl=old&bku=1"},
+                                         {"url": "https://grodno.sutochno.ru/lida/2381008?utm_source=tracking"},
+                                         {"url": "https://grodno.sutochno.ru.evil.example/lida/2381008"},
+                                         {"url": "https://travel.kufar.by.foreign.example/listing/1"},
+                                         {"url": "https://foreign.example/listing/1"}]}, facts)
+
+        codex.side_effect = result
+        self.assertTrue(run_next())
+        self.assertFalse(run_next())
+        self.assertEqual(self.client.get(url).json(), {"status": "complete", "operator_pending": False})
+        detail = self.client.get(reverse("trips:detail", args=[trip.pk]))
+        self.assertContains(detail, "День 1 · Прогулка")
+        self.assertContains(detail, 'href="https://realt.by/listing/1"')
+        self.assertContains(detail, 'href="https://travel.kufar.by/l/grodno/arendovat/kvartiru-na-sutki?bkcl=rn%3A')
+        self.assertNotContains(detail, "bkcl=old")
+        self.assertContains(detail, 'href="https://grodno.sutochno.ru/lida/2381008"')
+        self.assertContains(detail, "Суточно.ру · объявление №2381008")
+        self.assertNotContains(detail, "evil.example")
+        self.assertNotContains(detail, "foreign.example")
+        self.client.force_login(self.member)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_external_search_links_available_without_any_provider_results(self):
+        for city, city_id, path in (("Гродно", "399397", "grodno"), ("Лида", "407115", "lida")):
+            with self.subTest(city=city):
+                create = self.client.post(reverse("trips:create"), {**self.payload, "destination": city}, follow=True)
+                self.assertContains(create, "Поиск жилья на площадках")
+                self.assertContains(create, "Скопировать запрос")
+                fallback = create.context["housing_links"]
+                kufar, realt, sutochno = (urlsplit(item["url"]) for item in fallback["sites"])
+                self.assertEqual(kufar.path, f"/l/{path}/arendovat/kvartiru-na-sutki")
+                self.assertTrue(parse_qs(kufar.query)["bkcl"][0].startswith("rn:"))
+                self.assertEqual(realt.hostname, "realt.by")
+                self.assertEqual(parse_qs(sutochno.query), {
+                    "type": ["city"], "id": [city_id], "guests_adults": ["2"],
+                    "occupied": [f"{self.payload['start_date']};{self.payload['end_date']}"], "term": [city],
+                })
+                self.assertIn(f"{city}, 2 чел.", fallback["query"])
 
     @patch("trips.pipeline.directions")
     @patch("trips.pipeline.geocode")
@@ -86,7 +146,12 @@ class PipelineTests(TestCase):
         self.assertEqual(Notification.objects.filter(member=member).count(), 1)
         self.client.force_login(self.member)
         self.assertEqual(self.client.post(url).status_code, 404)
-        self.assertContains(self.client.get(reverse("trips:pipeline_status", args=[trip.pk])), "Timeout")
+        status_url = reverse("trips:pipeline_status", args=[trip.pk])
+        self.assertNotContains(self.client.get(status_url), "Timeout")
+        self.owner.is_staff = True
+        self.owner.save(update_fields=["is_staff"])
+        self.client.force_login(self.owner)
+        self.assertContains(self.client.get(status_url), "Timeout")
         self.client.logout()
         self.assertEqual(self.client.get(reverse("trips:pipeline_status", args=[trip.pk])).status_code, 302)
 
@@ -107,7 +172,7 @@ class PipelineTests(TestCase):
         self.assertIsNone(trip.pipeline_runs.get().budget["known_total"])
         self.assertEqual(trip.itinerary_days.count(), 3)
         self.assertContains(response, "Не удалось подтвердить точку")
-        self.assertContains(response, "Диагностика поиска")
+        self.assertNotContains(response, "Диагностика поиска")
 
     @override_settings(TRIPFORGE_PHOTON_ENABLED=True, TRIPFORGE_ADDRESS_OVERPASS_INSTANCE="dresel-europe")
     @patch("providers.endpoints._photon_features", return_value=[])

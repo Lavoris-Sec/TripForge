@@ -13,7 +13,7 @@
         </form>
     {% endif %}
     {% if run.demo %}<p>Демонстрационные данные</p>{% endif %}
-    {% if run.source_diagnostics %}
+    {% if request.user.is_staff and run.source_diagnostics %}
         <h2>Источники поиска</h2>
         <ul>{% for item in run.source_diagnostics %}<li>{{ item.source }} · {{ item.message }}</li>{% endfor %}</ul>
     {% endif %}

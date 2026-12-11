@@ -149,10 +149,17 @@ class PipelineRun(models.Model):
         EXTENDED = "extended", "Расширенный"
 
     class Status(models.TextChoices):
+        QUEUED = "queued", "В очереди"
         RUNNING = "running", "Выполняется"
         COMPLETE = "complete", "Готово"
         PARTIAL = "partial", "Частично готово"
         FAILED = "failed", "Прервано"
+
+    class RefinementStatus(models.TextChoices):
+        QUEUED = "queued", "Ожидает уточнения"
+        RUNNING = "running", "Уточняется"
+        COMPLETE = "complete", "Уточнение готово"
+        FAILED = "failed", "Уточнение недоступно"
 
     trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="pipeline_runs")
     status = models.CharField(max_length=8, choices=Status, default=Status.RUNNING)
@@ -163,6 +170,14 @@ class PipelineRun(models.Model):
     budget = models.JSONField(default=dict, blank=True)
     intelligence = models.JSONField(default=list, blank=True)
     search_stats = models.JSONField(default=dict, blank=True)
+    refinement_status = models.CharField(max_length=8, choices=RefinementStatus, blank=True, default="")
+    refinement_started_at = models.DateTimeField(null=True, blank=True)
+    refinement = models.JSONField(default=dict, blank=True)
+    operator_pending = models.BooleanField(default=False)
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+    )
+    continuation_requested = models.BooleanField(default=False)
     housing_search = models.ForeignKey(
         "accommodations.SearchRun", on_delete=models.SET_NULL, null=True, blank=True,
     )
@@ -170,8 +185,13 @@ class PipelineRun(models.Model):
     class Meta:
         ordering = ["-pk"]
         constraints = [
-            models.UniqueConstraint(fields=["trip"], condition=Q(status="running"), name="pipeline_one_running"),
+            models.UniqueConstraint(fields=["trip"], condition=Q(status__in=("queued", "running")),
+                                    name="pipeline_one_active"),
         ]
+
+
+class OperatorHeartbeat(models.Model):
+    seen_at = models.DateTimeField()
 
 
 class SearchCounter(models.Model):

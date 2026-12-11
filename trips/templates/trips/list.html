@@ -5,6 +5,7 @@
     <h1>Мои поездки</h1>
     <div class="actions">
         <a class="button" href="{% url 'trips:create' %}">Создать поездку</a>
+        {% if request.user.is_staff %}<a href="{% url 'trips:operator_queue' %}">Служебное уточнение</a>{% endif %}
         <form method="post" action="{% url 'core:demo' %}" data-pending>
             {% csrf_token %}
             <button type="submit" class="link-button">Открыть демопоездку</button>

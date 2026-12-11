@@ -1,0 +1,15 @@
+{% if pipeline_run.status == "queued" or pipeline_run.status == "running" %}
+{% elif pipeline_run.operator_pending or pipeline_run.refinement_status == "queued" or pipeline_run.refinement_status == "running" %}
+    <p>Черновик доступен. Уточняем варианты и план.</p>
+{% elif pipeline_run.refinement_status == "complete" %}
+    <p>Уточнение готово.</p>
+    {% if other_sources %}
+        <details>
+            <summary>Дополнительные ссылки для проверки</summary>
+            <p>Проверьте данные на страницах источников. Стоимость и доступность по этим ссылкам пока не подтверждены.</p>
+            <ul>{% for item in other_sources %}<li><a href="{{ item.url }}" rel="noreferrer">{{ item.domain }}</a></li>{% endfor %}</ul>
+        </details>
+    {% endif %}
+{% elif pipeline_run.refinement_status == "failed" %}
+    <p>Уточнение временно недоступно. Предварительный результат сохранён.</p>
+{% endif %}

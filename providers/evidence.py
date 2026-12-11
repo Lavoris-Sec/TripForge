@@ -7,6 +7,7 @@ from datetime import date
 from decimal import Decimal
 from urllib.parse import urlsplit
 
+from .cities import city_aliases
 from .contracts import Availability, HousingType, Provenance
 from .imports import normalize_listing
 from .names import short_name
@@ -17,19 +18,31 @@ MONEY = re.compile(
     r"(BYN|USD|EUR|RUB|₽|бел\.?\s*руб\.?|белорусских рублей)(?![\w])", re.I,
 )
 CAPACITY = re.compile(
-    r"(?<!\d)(?<!\d )([1-9]\d{0,2})\s*(?:гост\w*|человек\w*)\b|"
-    r"(?:гостей|вместимость)\s*[:–-]\s*([1-9]\d{0,2})\b", re.I,
+    r"(?<!\d)(?<!\d )([1-9]\d{0,2})\s*(?:гост\w*|человек\w*|guests?|people|persons?)\b|"
+    r"(?:гостей|вместимость|maximum occupancy)\s*[:–-]\s*([1-9]\d{0,2})\b", re.I,
 )
-NIGHT = re.compile(r"^(?:\s*[/–—-]\s*|\s+за\s+|\s+в\s+)(?:1\s+)?(?:ночь|сутки|night)\b", re.I)
+GUEST_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "одного": 1, "двух": 2, "трех": 3, "трёх": 3, "четырех": 4, "четырёх": 4, "пяти": 5, "шести": 6,
+}
+EN_GUESTS = "one|two|three|four|five|six|seven|eight|nine|ten"
+RU_GUESTS = "одного|двух|тр[её]х|четыр[её]х|пяти|шести"
+WRITTEN_CAPACITY = (
+    re.compile(rf"\b(?:designed for|can accommodate|accommodates?|sleeps)\s+"
+               rf"(?:(?:{EN_GUESTS})\s+(?:or|to)\s+)?({EN_GUESTS})\s+(?:guests?|people|persons?)\b", re.I),
+    re.compile(rf"\b(?:рассчитан[ао]?\s+на\s+проживание|возможно\s+размещение)\s+"
+               rf"(?:(?:{RU_GUESTS})\s*[-–]\s*)?({RU_GUESTS})\s+человек\b", re.I),
+)
+NIGHT = re.compile(r"^(?:\s*[/–—-]\s*|\s+(?:за|в|per)\s+)(?:1\s+)?(?:ночь|сутки|night)\b", re.I)
 STAY = re.compile(r"^\s+за\s+(?:весь\s+период|проживание|все\s+ночи)\b", re.I)
 CATALOG = re.compile(
     r"подборк|каталог|все объявления|найдено\s+\d+|лучши[ех]\s|топ[- ]?\d+|сравнени|"
     r"\b\d+\s+вариант\w*|объявлени[яй]\s+от\s+\d|недорогие\s+квартиры", re.I,
 )
 HOUSING_WORDS = {
-    HousingType.APARTMENT: r"квартир|апартамент|студи[яю]|apartments?",
-    HousingType.HOUSE: r"коттедж|усадьб|гостевой дом|дом посуточно",
-    HousingType.ROOM: r"комнат[ау]|номер на",
+    HousingType.APARTMENT: r"квартир|апартамент|студи[яю]|\b(?:apartments?|studio)\b",
+    HousingType.HOUSE: r"коттедж|усадьб|гостевой дом|дом посуточно|\b(?:cottages?|guesthouses?)\b",
+    HousingType.ROOM: r"комнат[ау]|номер на|\brooms?\b",
     HousingType.HOTEL: r"отель|гостиниц|hotel",
     HousingType.HOSTEL: r"хостел|hostel",
 }
@@ -111,8 +124,9 @@ def location_matches(city, text):
         "брест": r"бр[еэ]ст\w*|brest", "витебск": r"ви[тц]ебск\w*|vitebsk",
         "гомель": r"гомел\w*|gomel", "могилёв": r"могил[её]в\w*|магилеў|mogilev",
     }
-    return bool(re.search(rf"(?<!\w)(?:{alternatives.get(word, re.escape(word))})(?!\w)",
-                          text.casefold().replace("і", "и")))
+    aliases = [re.escape(value.replace("і", "и")) for value in city_aliases(city.casefold().strip().split(",")[0])]
+    patterns = "|".join([alternatives.get(word, re.escape(word)), *aliases])
+    return bool(re.search(rf"(?<!\w)(?:{patterns})(?!\w)", text.casefold().replace("і", "и")))
 
 
 def _inferred_kind(title, quote, topics):
@@ -141,7 +155,7 @@ def is_catalog(hit):
     if url.hostname == "travel.kufar.by":
         return not re.fullmatch(r"/vi/[^/]+/\d+/?", url.path)
     if (url.hostname or "").endswith(".sutochno.ru"):
-        return not bool(re.fullmatch(r"/\d+/?", url.path))
+        return not bool(re.fullmatch(r"/(?:[^/]+/)?\d+/?", url.path))
     if url.hostname == "realt.by" and "flat-for-day" in url.path:
         return not bool(re.search(r"/object/\d+/?$", url.path))
     if url.hostname == "kvartirka.com":
@@ -158,10 +172,14 @@ def _capacity_facts(text):
     for match in CAPACITY.finditer(text):
         number = int(match[1] or match[2])
         prefix = text[max(0, match.start() - 40):match.start()]
-        if re.search(r"(?:отзыв\w*|оценок|принимал[аи]?|побывал[аи]?|на основе)\s*[:–-]?\s*$", prefix, re.I):
+        if re.search(r"(?:отзыв\w*|оценок|принимал[аи]?|побывал[аи]?|на основе|"
+                     r"rated by|reviews? (?:by|from)|booked by|visited by|based on)\s*[:–-]?\s*$", prefix, re.I):
             continue
         if number <= 30 or match[2] or "спальн" in match[0].casefold():
             yield number, match[0]
+    for pattern in WRITTEN_CAPACITY:
+        for match in pattern.finditer(text):
+            yield GUEST_WORDS[match[1].casefold()], match[0]
 
 
 def _entity_metadata(text, city):

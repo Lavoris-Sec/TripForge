@@ -1,24 +1,30 @@
 {% extends "base.html" %}
 {% block title %}Ручной резерв поиска — {{ trip.title }}{% endblock %}
 {% block content %}
-<section class="panel">
+<section class="panel" data-manual-reserve>
     <h1>Ручной резерв поиска</h1>
     <p><a href="{% url 'trips:detail' trip.pk %}">К путешествию</a></p>
     <nav class="nav-links" aria-label="Что уточнить">
         {% for value, label in topics %}<a href="?topic={{ value }}">{{ label }}</a>{% endfor %}
     </nav>
     <h2>{{ active_label }}</h2>
-    <p>Откройте Google AI Mode при необходимости. Сверьте предложенные сведения на страницах первоисточников.</p>
-    <p><a href="{{ google_url }}" rel="noreferrer">Открыть готовый запрос в Google AI Mode</a></p>
+    <p>Скопируйте запрос, отправьте его в Gemini и верните ответ в поле ниже. Сверьте сведения на страницах первоисточников.</p>
+    <div class="nav-links">
+        <button type="button" class="button secondary" data-reserve-copy hidden>Скопировать запрос</button>
+        <a href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">Открыть Gemini</a>
+        <a href="{{ google_url }}" rel="noreferrer">Открыть готовый запрос в Google AI Mode</a>
+    </div>
     <details>
         <summary>Текст запроса и формат ответа</summary>
-        <textarea readonly rows="10" aria-label="Готовый запрос">{{ prompt }}</textarea>
+        <textarea readonly rows="10" aria-label="Готовый запрос" data-reserve-prompt>{{ prompt }}</textarea>
     </details>
     <p>Вставьте JSON, составленный по проверенным первоисточникам. Для каждой записи нужны ссылка и дословный фрагмент страницы.</p>
     <form method="post">
         {% csrf_token %}
         {{ form.as_div }}
+        <button type="button" class="button secondary" data-reserve-paste hidden>Вставить ответ из буфера</button>
         <button type="submit">Импортировать проверенные сведения</button>
+        <p data-reserve-status aria-live="polite"></p>
     </form>
 </section>
 {% endblock %}

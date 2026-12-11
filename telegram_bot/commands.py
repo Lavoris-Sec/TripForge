@@ -33,10 +33,14 @@ def _linked_user(telegram_id):
     return link.user
 
 
-def trips(telegram_id):
+def trip_choices(telegram_id):
     user = _linked_user(telegram_id)
-    memberships = memberships_for(user).select_related("trip").order_by("-trip__start_date", "-trip_id")[:20]
-    return "\n".join(f"{row.trip_id} · {row.trip.title}" for row in memberships) or "У вас пока нет поездок."
+    return list(memberships_for(user).order_by("-trip__start_date", "-trip_id")
+                .values_list("trip_id", "trip__title")[:20])
+
+
+def trips(telegram_id):
+    return "\n".join(f"{trip_id} · {title}" for trip_id, title in trip_choices(telegram_id)) or "У вас пока нет поездок."
 
 
 def plan(telegram_id, trip_id):

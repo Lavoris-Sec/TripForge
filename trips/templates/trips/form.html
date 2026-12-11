@@ -12,6 +12,7 @@
     {% endif %}
     <form method="post" {% if from_description %}action="{% url 'trips:create' %}"{% endif %} data-pending{% if not object %} data-trip-create{% endif %}>
         {% csrf_token %}
+        <input type="hidden" name="_trip_form" value="1">
         {{ form.non_field_errors }}
         {% for hidden in form.hidden_fields %}{{ hidden }}{{ hidden.errors }}{% endfor %}
         <div class="trip-form-grid">

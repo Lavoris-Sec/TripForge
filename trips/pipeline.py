@@ -5,6 +5,7 @@ from datetime import time, timedelta
 from decimal import Decimal
 from time import monotonic
 
+from django.conf import settings
 from django.db import transaction
 from django.forms.models import model_to_dict
 from django.utils import timezone
@@ -28,12 +29,20 @@ from providers.http import provider_deadline
 from providers.overpass import trip_discovery
 
 from . import intelligence
-from .models import MemberStatus, PipelineRun, Preference
+from .models import MemberStatus, OperatorHeartbeat, PipelineRun, Preference
 from .services import lock_trip_for
 
 MAX_DAYS = 14
 RUN_TTL = timedelta(minutes=5)
+OPERATOR_TTL = timedelta(seconds=8)
 NETWORK_SECONDS = 120
+ACTIVE_RUNS = (PipelineRun.Status.QUEUED, PipelineRun.Status.RUNNING)
+
+
+def operator_online():
+    return settings.TRIPFORGE_OPERATOR_REFINEMENT_ENABLED and OperatorHeartbeat.objects.filter(
+        pk=1, seen_at__gt=timezone.now() - OPERATOR_TTL,
+    ).exists()
 
 
 def _step(run, name, status, detail, source="TripForge"):
@@ -47,10 +56,21 @@ def _step(run, name, status, detail, source="TripForge"):
 def _finish(run, status):
     run.status = status
     run.finished_at = timezone.now()
+    if settings.TRIPFORGE_CODEX_REFINEMENT_ENABLED and status in (PipelineRun.Status.COMPLETE, PipelineRun.Status.PARTIAL):
+        run.refinement_status = PipelineRun.RefinementStatus.QUEUED
+    run.operator_pending = bool(
+        settings.TRIPFORGE_OPERATOR_REFINEMENT_ENABLED
+        and status == PipelineRun.Status.PARTIAL and run.trip.search_city
+        and run.housing_search_id and not run.housing_search.plans
+        and (run.operator_pending or run.trip.memberships.filter(
+            status=MemberStatus.ACTIVE, user__is_staff=True, user__is_active=True,
+        ).exists())
+    )
     PipelineRun.objects.filter(pk=run.pk, status=PipelineRun.Status.RUNNING).update(
         status=status, finished_at=run.finished_at, stages=run.stages,
         housing_search=run.housing_search, budget=run.budget, intelligence=run.intelligence,
         search_stats=run.search_stats,
+        refinement_status=run.refinement_status, operator_pending=run.operator_pending,
     )
 
 
@@ -329,20 +349,57 @@ def _store(run, user, trip_snapshot, journey_inputs, coordinates, sources, route
             else PipelineRun.Status.COMPLETE)
 
 
-def generate(user, trip_id, *, mode=PipelineRun.Mode.BALANCED, continuation=False):
+def _new_run(trip, user, mode, continuation, *, queued):
+    previous = trip.pipeline_runs.filter(status__in=ACTIVE_RUNS).first()
+    now = timezone.now()
+    if previous:
+        waiting_offline = previous.status == PipelineRun.Status.QUEUED and not queued
+        if previous.started_at > now - RUN_TTL and not waiting_offline:
+            return previous, False
+        PipelineRun.objects.filter(pk=previous.pk, status__in=ACTIVE_RUNS).update(
+            status=PipelineRun.Status.FAILED, finished_at=now, operator_pending=False,
+        )
+    run = PipelineRun.objects.create(
+        trip=trip, requested_by=user, search_mode=mode, continuation_requested=continuation,
+        status=PipelineRun.Status.QUEUED if queued else PipelineRun.Status.RUNNING,
+        operator_pending=bool(queued and trip.search_city),
+    )
+    return run, True
+
+
+def request_generation(user, trip_id, **options):
+    if not operator_online():
+        return generate(user, trip_id, **options)
+    mode = options.get("mode", PipelineRun.Mode.BALANCED)
     if mode not in PipelineRun.Mode.values:
         raise ValueError("Неизвестный режим поиска жилья.")
     with transaction.atomic():
         trip = lock_trip_for(user, trip_id, organizer=True).trip
         if trip.is_demo:
             raise ValueError("Для автоматического поиска создайте обычную поездку.")
-        previous = trip.pipeline_runs.filter(status=PipelineRun.Status.RUNNING).first()
-        if previous is not None:
-            if previous.started_at > timezone.now() - RUN_TTL:
-                return previous
-            _step(previous, "Сохранение", "error", "Время ожидания предыдущего запуска истекло.")
-            _finish(previous, PipelineRun.Status.FAILED)
-        run = PipelineRun.objects.create(trip=trip, search_mode=mode)
+        return _new_run(trip, user, mode, options.get("continuation", False), queued=True)[0]
+
+
+def generate(user, trip_id, *, mode=PipelineRun.Mode.BALANCED, continuation=False, queued_run_id=None):
+    if mode not in PipelineRun.Mode.values:
+        raise ValueError("Неизвестный режим поиска жилья.")
+    with transaction.atomic():
+        trip = lock_trip_for(user, trip_id, organizer=True).trip
+        if trip.is_demo:
+            raise ValueError("Для автоматического поиска создайте обычную поездку.")
+        if queued_run_id is not None:
+            run = trip.pipeline_runs.filter(
+                pk=queued_run_id, requested_by=user, status=PipelineRun.Status.QUEUED,
+            ).first()
+            if run is None:
+                return None
+            mode, continuation = run.search_mode, run.continuation_requested
+            run.status, run.started_at = PipelineRun.Status.RUNNING, timezone.now()
+            run.save(update_fields=["status", "started_at"])
+        else:
+            run, created = _new_run(trip, user, mode, continuation, queued=False)
+            if not created:
+                return run
         trip_snapshot = _trip_inputs(trip)
         old_journey = Journey.objects.filter(trip=trip).first()
         journey_inputs = _journey_inputs(trip, old_journey)
@@ -365,9 +422,9 @@ def generate(user, trip_id, *, mode=PipelineRun.Mode.BALANCED, continuation=Fals
     deadline_token = provider_deadline.set(min(previous_deadline, deadline) if previous_deadline is not None else deadline)
     try:
         coordinates, search_center, sources = _locate(run, trip, journey)
+        route = _route(run, trip, journey, coordinates)
         result, sights, web = _discover(run, trip, criteria, search_center, interests,
                                         continuation=continuation)
-        route = _route(run, trip, journey, coordinates)
         _store(run, user, trip_snapshot, journey_inputs, coordinates, sources, route, result, sights, interests, web)
     except Exception:
         run.refresh_from_db()

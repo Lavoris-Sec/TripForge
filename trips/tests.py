@@ -66,6 +66,44 @@ class TripFlowTests(TestCase):
         self.assertEqual(set(response.context["form"].errors), {"end_date", "housing_budget"})
         self.assertFalse(Trip.objects.exists())
 
+    def test_edit_preserves_saved_fields_and_rejected_input(self):
+        self.payload.update(destination_point="Гостиница Брест", interests="Музеи", food_daily_rate="20.00", food_days=2)
+        trip = self.create_trip()
+        edit_url = reverse("trips:edit", args=[trip.pk])
+        initial = self.client.get(edit_url).context["form"]
+        self.assertEqual(initial["destination_point"].value(), "Гостиница Брест")
+        self.assertEqual(initial["housing_types"].value(), ["apartment"])
+        self.assertEqual(initial["food_daily_rate"].value(), Decimal("20.00"))
+
+        invalid = self.client.post(edit_url, {
+            **self.payload, "title": "Изменённый заголовок", "planned_guests": "0", "budget": "-10",
+        }).context["form"]
+        self.assertEqual(set(invalid.errors), {"planned_guests", "budget"})
+        self.assertEqual(invalid["budget"].value(), "-10")
+        self.assertEqual(invalid["title"].value(), "Изменённый заголовок")
+        self.assertEqual(Trip.objects.get(pk=trip.pk).title, self.payload["title"])
+
+        partial = {key: value for key, value in self.payload.items()
+                   if key not in {"destination_point", "interests", "housing_types", "food_daily_rate", "food_days"}}
+        self.assertRedirects(self.client.post(edit_url, {**partial, "title": "Новый заголовок"}),
+                             reverse("trips:detail", args=[trip.pk]))
+        trip.refresh_from_db()
+        self.assertEqual((trip.destination_point, trip.interests, trip.housing_types),
+                         ("Гостиница Брест", "Музеи", ["apartment"]))
+        self.assertEqual(trip.food_daily_rate, Decimal("20.00"))
+        self.assertRedirects(self.client.post(edit_url, {**partial, "_trip_form": "1"}),
+                             reverse("trips:detail", args=[trip.pk]))
+        trip.refresh_from_db()
+        self.assertEqual(trip.housing_types, [])
+
+    def test_edit_validates_changed_dates_city_and_food_days(self):
+        trip = self.create_trip()
+        form = self.client.post(reverse("trips:edit", args=[trip.pk]), {
+            **self.payload, "origin": "123", "food_days": "5",
+            "start_date": (timezone.localdate() - timedelta(days=1)).isoformat(),
+        }).context["form"]
+        self.assertEqual(set(form.errors), {"origin", "food_days", "start_date"})
+
     def test_calendar_and_numeric_bounds_on_create_request(self):
         for field, value in (
             ("start_date", "2622222-01-02"), ("start_date", "2099-02-29"),

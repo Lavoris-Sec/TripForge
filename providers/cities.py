@@ -20,6 +20,14 @@ def city_point(name):
     return _city_points().get(" ".join(name.casefold().split()))
 
 
+@lru_cache(maxsize=256)
+def city_aliases(name):
+    centre = city_point(name)
+    if centre is None:
+        return ()
+    return tuple(alias for alias, point in _city_points().items() if point == centre)
+
+
 _CITIES = ("Минск", "Гродно", "Брест", "Витебск", "Гомель", "Могилёв")
 
 

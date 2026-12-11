@@ -1,7 +1,7 @@
 from django.urls import path
 
 from . import views
-from .reserve_views import ManualReserveView, refresh_hours
+from .reserve_views import ManualReserveView, operator_queue, refresh_hours
 
 app_name = "trips"
 urlpatterns = [
@@ -9,6 +9,7 @@ urlpatterns = [
     path("new/", views.TripCreateView.as_view(), name="create"),
     path("new/describe/", views.TripDescriptionView.as_view(), name="describe"),
     path("address-suggestions/", views.address_suggestions, name="address_suggestions"),
+    path("operator/", operator_queue, name="operator_queue"),
     path("<int:pk>/", views.trip_detail, name="detail"),
     path("<int:pk>/generate/", views.generate_trip, name="generate"),
     path("<int:pk>/generate/status/", views.pipeline_status, name="pipeline_status"),
