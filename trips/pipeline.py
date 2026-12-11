@@ -367,14 +367,11 @@ def _new_run(trip, user, mode, continuation, *, queued):
     return run, True
 
 
-def bridge_worker_online():
-    from providers.ai import bridge_ready
-
-    return bridge_ready()
-
-
 def request_generation(user, trip_id, **options):
-    if not operator_online() and not bridge_worker_online():
+    from providers.ai import bridge_allowed
+
+    use_bridge = bridge_allowed()
+    if not use_bridge and not operator_online():
         return generate(user, trip_id, **options)
     mode = options.get("mode", PipelineRun.Mode.BALANCED)
     if mode not in PipelineRun.Mode.values:
@@ -383,7 +380,12 @@ def request_generation(user, trip_id, **options):
         trip = lock_trip_for(user, trip_id, organizer=True).trip
         if trip.is_demo:
             raise ValueError("Для автоматического поиска создайте обычную поездку.")
-        return _new_run(trip, user, mode, options.get("continuation", False), queued=True)[0]
+        run, _ = _new_run(trip, user, mode, options.get("continuation", False), queued=True)
+        if use_bridge:
+            from .background import kick
+
+            transaction.on_commit(kick)
+        return run
 
 
 def generate(user, trip_id, *, mode=PipelineRun.Mode.BALANCED, continuation=False, queued_run_id=None):

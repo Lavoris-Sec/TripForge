@@ -2,6 +2,7 @@
 
 import json
 
+from django.db import transaction
 from django.utils import timezone
 
 REFINEMENT_ERRORS = {
@@ -71,26 +72,28 @@ def sync_tasks(now=None):
 
     now = now or timezone.now()
     created = 0
-    open_for = set(AIRequest.objects.filter(status__in=AIRequest.OPEN, run__isnull=False)
-                   .values_list("kind", "run_id"))
     if settings.TRIPFORGE_OPERATOR_REFINEMENT_ENABLED:
         pending = list(operator_service.pending_requests())
         pending_ids = {run.pk for run in pending}
         for run in pending:
-            if run.status in operator_service.ACTIVE or ("housing", run.pk) in open_for:
-                continue
-            trip = run.trip
-            gateway.submit(
-                AIRequest.Kind.HOUSING, prompting.render(
-                    "Найди в интернете публичные объявления о жилье и места для поездки по условиям ниже. "
-                    "Открой каждую страницу и бери данные только из неё.\n\n"
-                    + operator_service.response_context(trip, "housing")),
-                title=f"Жильё: {trip.search_city}, {trip.start_date:%d.%m}–{trip.end_date:%d.%m}",
-                schema=HOUSING_SCHEMA, seconds=settings.TRIPFORGE_BRIDGE_TASK_SECONDS, trip=trip, run=run,
-                user=run.requested_by, context={"snapshot": operator_service.draft_snapshot(trip, run)},
-                needs_web=True, needs_check=True,
-            )
-            created += 1
+            with transaction.atomic():
+                current = PipelineRun.objects.select_for_update().filter(pk=run.pk, operator_pending=True).first()
+                if current is None or AIRequest.objects.filter(
+                    run=current, kind=AIRequest.Kind.HOUSING, status__in=AIRequest.OPEN,
+                ).exists():
+                    continue
+                trip = current.trip
+                gateway.submit(
+                    AIRequest.Kind.HOUSING, prompting.render(
+                        "Найди в интернете публичные объявления о жилье и места для поездки по условиям ниже. "
+                        "Открой каждую страницу и бери данные только из неё.\n\n"
+                        + operator_service.response_context(trip, "housing")),
+                    title=f"Жильё: {trip.search_city}, {trip.start_date:%d.%m}–{trip.end_date:%d.%m}",
+                    schema=HOUSING_SCHEMA, seconds=settings.TRIPFORGE_BRIDGE_TASK_SECONDS, trip=trip, run=current,
+                    user=current.requested_by, context={"snapshot": operator_service.draft_snapshot(trip, current)},
+                    needs_web=True, needs_check=True,
+                )
+                created += 1
         stale = AIRequest.objects.filter(kind=AIRequest.Kind.HOUSING, status__in=AIRequest.OPEN)
         for request_id in stale.exclude(run_id__in=pending_ids).values_list("pk", flat=True):
             gateway.cancel(request_id, "Черновик изменился или жильё уже добавлено.")

@@ -4,13 +4,13 @@
 <section class="panel form-panel" data-describe-wait="{% url 'trips:describe_wait' ai_request.pk %}?format=json">
     {% if waiting %}
         <h1>Разбираем описание</h1>
-        <p role="status" data-describe-status>Описание передано в консоль ИИ. Как только ответ вернётся, откроется заполненная форма. Страницу можно не обновлять.</p>
+        <p role="status" data-describe-status>Проверяем описание. Заполненная форма откроется автоматически.</p>
         <p class="muted">Если ответа не будет до {{ ai_request.deadline_at|time:"H:i" }}, форму можно заполнить вручную.</p>
         <noscript><p><a href="{% url 'trips:describe_wait' ai_request.pk %}">Проверить ещё раз</a></p></noscript>
         <p><a href="{% url 'trips:create' %}">Не ждать и заполнить вручную</a></p>
     {% else %}
         <h1>Разобрать описание не получилось</h1>
-        <p role="alert">{% if ai_request.status == "expired" %}Ответ не пришёл вовремя.{% elif ai_request.status == "cancelled" %}Запрос отменили в консоли.{% else %}Ответ не подошёл к описанию.{% endif %} Описание сохранено ниже: можно отправить его ещё раз или заполнить форму вручную.</p>
+        <p role="alert">{% if ai_request.status == "expired" %}Ответ не пришёл вовремя.{% else %}Не удалось заполнить форму по описанию.{% endif %} Можно отправить сохранённое ниже описание ещё раз или заполнить форму вручную.</p>
         <form method="post" action="{% url 'trips:describe' %}" data-pending>
             {% csrf_token %}
             {{ retry_form.as_div }}

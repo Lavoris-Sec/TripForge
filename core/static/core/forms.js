@@ -198,7 +198,7 @@ if (refinement) {
                     const detail = await fetch(location.href, {cache: "no-store"});
                     if (detail.ok && !detail.redirected) {
                         const page = new DOMParser().parseFromString(await detail.text(), "text/html");
-                        for (const id of ["trip-refinement", "housing", "schedule"]) {
+                        for (const id of ["trip-refinement", "housing", "leisure", "schedule", "budget"]) {
                             const current = document.getElementById(id);
                             const updated = page.getElementById(id);
                             if (updated) current?.replaceWith(updated);

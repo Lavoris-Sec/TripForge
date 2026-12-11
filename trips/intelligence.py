@@ -30,7 +30,6 @@ HOUSING_DOMAINS = (
     "kvartiranasutki.by", "check-in.by", "staybook.by",
 )
 GEMINI_BATCH = 4
-BRIDGE_BATCH = 10
 MODE_TARGETS = {PipelineRun.Mode.FAST: 1, PipelineRun.Mode.BALANCED: 3, PipelineRun.Mode.EXTENDED: 5}
 NUMERIC_HINTS = {
     "planned_guests": (r"(?:нас|гостей|участников|человек)\s*[:=]?\s*(\d+)",
@@ -427,7 +426,7 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
             records, _, _, cards = unpack()
     gemini_budget = gemini.RequestBudget()
     considered = set()
-    gemini_stopped = False
+    gemini_stopped = not ai.api_allowed() or not settings.GEMINI_API_KEY
 
     def structure():
         nonlocal gemini_stopped
@@ -437,20 +436,18 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
             (key, hit, topics) for key, (hit, topics) in hits.items()
             if (key, hit.fetched_at) not in considered and ("activities" in topics or not evidence.is_catalog(hit))
         ]
-        size = BRIDGE_BATCH if ai.bridge_ready() and (
-            settings.TRIPFORGE_AI_ROUTE != "api_first" or not settings.GEMINI_API_KEY) else GEMINI_BATCH
-        for offset in range(0, len(candidates), size):
-            batch = candidates[offset:offset + size]
+        for offset in range(0, len(candidates), GEMINI_BATCH):
+            batch = candidates[offset:offset + GEMINI_BATCH]
             urls = {hit.url: key for key, hit, _ in batch}
             considered.update((key, hit.fetched_at) for key, hit, _ in batch)
             try:
-                parsed = ai.structured(*prompts.search_prompt(criteria, [(hit, topics) for _, hit, topics in batch]),
-                                       budget=gemini_budget, kind="extract", trip=trip,
-                                       title=f"Разбор найденных страниц: {criteria.city}, {len(batch)} шт.")
+                # The preliminary draft proceeds while the console handles a separate housing task.
+                parsed = gemini.structured(*prompts.search_prompt(criteria, [(hit, topics) for _, hit, topics in batch]),
+                                           budget=gemini_budget)
                 if not isinstance(parsed, dict) or not isinstance(parsed.get("items"), list):
                     raise gemini.GeminiUnavailable("Формат Gemini не соответствует схеме.")
                 proposed.update({
-                    urls[row["url"]]: row for row in parsed["items"][:size]
+                    urls[row["url"]]: row for row in parsed["items"][:GEMINI_BATCH]
                     if isinstance(row, dict) and isinstance(row.get("url"), str) and row["url"] in urls
                 })
             except gemini.GeminiUnavailable as error:

@@ -7,8 +7,6 @@
     <h1>{% if object %}Редактирование поездки{% else %}Новая поездка{% endif %}</h1>
     {% if from_description %}
         <p>Проверьте заполненные поля и добавьте недостающие данные.</p>
-    {% elif not object %}
-        <p><a href="{% url 'trips:describe' %}">Описать самостоятельно</a></p>
     {% endif %}
     <form method="post" {% if from_description %}action="{% url 'trips:create' %}"{% endif %} data-pending{% if not object %} data-trip-create{% endif %}>
         {% csrf_token %}

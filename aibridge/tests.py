@@ -291,3 +291,27 @@ class BackgroundTasksTests(TestCase):
             self.client.get(reverse("aibridge:list"), HTTP_AUTHORIZATION=f"Bearer {TOKEN}")
         self.assertEqual(self.trip.pipeline_runs.get().status, PipelineRun.Status.QUEUED)
         kick.assert_called_once()
+
+    def test_standard_form_queues_operator_work_even_with_console_offline(self):
+        self.assertFalse(gateway.console_online())
+        page = self.client.get(reverse("trips:create"))
+        self.assertNotContains(page, reverse("trips:describe"))
+        today = timezone.localdate()
+        with patch("trips.background.kick") as kick, self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(reverse("trips:create"), {
+                "title": "Обычная поездка", "origin": "Минск", "destination": "Гродно",
+                "start_date": today.isoformat(), "end_date": (today + timedelta(days=2)).isoformat(),
+                "planned_guests": 2, "budget_mode": "total", "budget": 600, "housing_budget": 450,
+                "transport": "car", "max_distance_m": 800, "generate": "1",
+            }, follow=True)
+        kick.assert_called_once_with()
+        self.assertContains(response, "Параметры сохранены")
+        self.assertNotContains(response, "консоль ИИ")
+        self.assertNotContains(response, "Служебное уточнение")
+        run = PipelineRun.objects.get(trip__title="Обычная поездка")
+        self.assertEqual(run.status, PipelineRun.Status.QUEUED)
+        self.assertEqual(sync_tasks(), 1)
+        self.assertEqual(sync_tasks(), 0)
+        request = AIRequest.objects.get(run=run, kind=AIRequest.Kind.HOUSING)
+        self.assertIn("Гродно", request.title)
+        self.assertIn("450", request.prompt)
