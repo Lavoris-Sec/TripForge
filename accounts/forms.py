@@ -18,7 +18,11 @@ class TelegramResetRequestForm(forms.Form):
 
 
 class TelegramSetPasswordForm(SetPasswordForm):
-    code = forms.CharField(label="Код из Telegram", max_length=64, widget=forms.TextInput(attrs={
-        "autocomplete": "one-time-code", "spellcheck": "false", "autocapitalize": "none",
-    }))
+    code = forms.CharField(
+        label="Код из Telegram", max_length=16, help_text="Шесть цифр из сообщения бота. Пробелы можно не убирать.",
+        widget=forms.TextInput(attrs={
+            "autocomplete": "one-time-code", "inputmode": "numeric", "spellcheck": "false",
+            "autocapitalize": "none", "autofocus": True, "class": "code-input",
+        }),
+    )
     field_order = ("code", "new_password1", "new_password2")

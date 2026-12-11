@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="console-key" content="{{CONSOLE_KEY}}">
+    <title>Консоль ИИ — TripForge</title>
+    <link rel="stylesheet" href="/static/console.css">
+    <script defer src="/static/console.js"></script>
+</head>
+<body>
+<header class="bar">
+    <strong class="brand">TripForge, консоль ИИ</strong>
+    <p class="link-state" data-link-state role="status">Подключаюсь к сайту…</p>
+    <div class="bar-actions">
+        <button type="button" class="quiet-button" data-notify hidden>Включить уведомления</button>
+        <label class="inline"><input type="checkbox" data-sound> Звук</label>
+    </div>
+</header>
+<main class="desk">
+    <section class="queue" aria-labelledby="queue-title">
+        <h1 id="queue-title">Очередь <span class="count" data-count></span></h1>
+        <ol class="rows" data-queue></ol>
+        <p class="empty" data-empty>Запросов нет. Когда сайту понадобится ИИ, запрос появится здесь.</p>
+        <details class="recent">
+            <summary>Недавно закрытые</summary>
+            <ol class="rows closed" data-recent></ol>
+        </details>
+    </section>
+
+    <section class="work" aria-live="polite">
+        <div data-idle class="idle">
+            <h2>Как это работает</h2>
+            <ol class="howto">
+                <li>Выберите запрос слева и нажмите «Скопировать запрос».</li>
+                <li>Вставьте его в любой чат ИИ: Gemini, ChatGPT, Claude, DeepSeek.</li>
+                <li>Скопируйте ответ целиком и вставьте ниже. Консоль сама найдёт в нём JSON.</li>
+                <li>Нажмите «Отправить в TripForge» или Ctrl+Enter. Сайт продолжит работу.</li>
+            </ol>
+            <p class="quiet">Если ответа нет до срока, сайт продолжит без него по обычным правилам.</p>
+        </div>
+
+        <form data-request hidden>
+            <p class="kind" data-kind></p>
+            <h2 data-title></h2>
+            <p class="deadline" data-deadline></p>
+            <p class="needs-web" data-needs-web hidden><strong>Нужен ИИ с поиском в интернете.</strong> Ответ должен опираться на открытые страницы, а не на память модели.</p>
+
+            <div class="step">
+                <h3>1. Запрос</h3>
+                <button type="button" class="primary" data-copy>Скопировать запрос</button>
+                <span class="hint" data-copy-state role="status"></span>
+                <details>
+                    <summary>Показать текст запроса</summary>
+                    <textarea data-prompt readonly rows="12" aria-label="Текст запроса"></textarea>
+                </details>
+            </div>
+
+            <div class="step">
+                <h3>2. Чат ИИ</h3>
+                <div class="row">
+                    <select data-chat aria-label="Чат ИИ">
+                        <option value="https://gemini.google.com/app">Gemini</option>
+                        <option value="https://chatgpt.com/">ChatGPT</option>
+                        <option value="https://claude.ai/new">Claude</option>
+                        <option value="https://chat.deepseek.com/">DeepSeek</option>
+                        <option value="https://chat.qwen.ai/">Qwen</option>
+                    </select>
+                    <a class="button-link" data-open-chat href="https://gemini.google.com/app" target="_blank" rel="noreferrer">Открыть чат</a>
+                </div>
+            </div>
+
+            <div class="step">
+                <h3>3. Ответ</h3>
+                <p class="draft-note" data-draft-note hidden>Автопилот вставил ответ ИИ. Проверьте и отправьте.</p>
+                <textarea data-answer rows="12" aria-label="Ответ ИИ" placeholder="Вставьте сюда ответ ИИ целиком"></textarea>
+                <div class="row">
+                    <button type="button" class="quiet-button" data-paste>Вставить из буфера</button>
+                    <span class="hint" data-local-check role="status"></span>
+                </div>
+                <label class="check" data-verify-row hidden><input type="checkbox" data-verified> Я открыл ссылки и сверил цены и вместимость с первоисточниками</label>
+                <ul class="problems" data-problems hidden></ul>
+                <div class="row">
+                    <button type="submit" class="primary" data-send>Отправить в TripForge</button>
+                    <span class="hint">Ctrl+Enter</span>
+                </div>
+            </div>
+
+            <div class="row tail">
+                <button type="button" class="quiet-button" data-autopilot-one hidden>Отдать автопилоту</button>
+                <button type="button" class="quiet-button" data-release>Вернуть в очередь</button>
+                <button type="button" class="danger-link" data-cancel>Отменить запрос</button>
+            </div>
+        </form>
+    </section>
+
+    <aside class="pilot" aria-labelledby="pilot-title">
+        <h2 id="pilot-title">Автопилот</h2>
+        <p class="quiet" data-pilot-missing hidden>Не установлен Playwright. Ручной режим работает полностью. Чтобы включить автопилот: <code>pip install -r ai_console/requirements-autopilot.txt</code> и <code>python -m playwright install chromium</code>.</p>
+        <div data-pilot-controls hidden>
+            <label class="check"><input type="checkbox" data-pilot-enabled> Включить</label>
+            <label class="field">Чат
+                <select data-pilot-site></select>
+            </label>
+            <label class="check"><input type="checkbox" data-pilot-auto-take> Брать новые запросы сам</label>
+            <label class="check"><input type="checkbox" data-pilot-auto-send> Отправлять ответ без меня</label>
+            <p class="quiet">Ответы о жилье всегда ждут вашей проверки. Браузер: <span data-pilot-mode></span>.</p>
+            <p class="pilot-phase" data-pilot-phase role="status"></p>
+        </div>
+        <h3>Журнал</h3>
+        <ol class="log" data-log></ol>
+    </aside>
+</main>
+</body>
+</html>

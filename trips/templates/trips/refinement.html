@@ -1,6 +1,6 @@
 {% if pipeline_run.status == "queued" or pipeline_run.status == "running" %}
 {% elif pipeline_run.operator_pending or pipeline_run.refinement_status == "queued" or pipeline_run.refinement_status == "running" %}
-    <p>Черновик доступен. Уточняем варианты и план.</p>
+    <p class="waiting"><strong>Черновик доступен.</strong> Уточняем варианты и план.</p>
 {% elif pipeline_run.refinement_status == "complete" %}
     <p>Уточнение готово.</p>
     {% if other_sources %}

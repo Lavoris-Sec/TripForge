@@ -8,6 +8,7 @@ urlpatterns = [
     path("", views.TripListView.as_view(), name="list"),
     path("new/", views.TripCreateView.as_view(), name="create"),
     path("new/describe/", views.TripDescriptionView.as_view(), name="describe"),
+    path("new/describe/<uuid:request_id>/", views.describe_wait, name="describe_wait"),
     path("address-suggestions/", views.address_suggestions, name="address_suggestions"),
     path("operator/", operator_queue, name="operator_queue"),
     path("<int:pk>/", views.trip_detail, name="detail"),

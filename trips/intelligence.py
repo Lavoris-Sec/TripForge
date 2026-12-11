@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from accommodations.engine import allocate, distinct_web_units, haversine_m, select_plans, stay_cost
 from accommodations.housing_index import merge_offers, property_identity
-from providers import billing, brave, evidence, exa, firecrawl, gemini, prompts, serper, tavily
+from providers import ai, billing, brave, evidence, exa, firecrawl, gemini, prompts, serper, tavily
 from providers.address import AddressResolver, _address_parts
 from providers.contracts import Availability, Diagnostic, SearchResult
 from providers.exchange import rub_rate
@@ -30,6 +30,7 @@ HOUSING_DOMAINS = (
     "kvartiranasutki.by", "check-in.by", "staybook.by",
 )
 GEMINI_BATCH = 4
+BRIDGE_BATCH = 10
 MODE_TARGETS = {PipelineRun.Mode.FAST: 1, PipelineRun.Mode.BALANCED: 3, PipelineRun.Mode.EXTENDED: 5}
 NUMERIC_HINTS = {
     "planned_guests": (r"(?:нас|гостей|участников|человек)\s*[:=]?\s*(\d+)",
@@ -436,17 +437,20 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
             (key, hit, topics) for key, (hit, topics) in hits.items()
             if (key, hit.fetched_at) not in considered and ("activities" in topics or not evidence.is_catalog(hit))
         ]
-        for offset in range(0, len(candidates), GEMINI_BATCH):
-            batch = candidates[offset:offset + GEMINI_BATCH]
+        size = BRIDGE_BATCH if ai.bridge_ready() and (
+            settings.TRIPFORGE_AI_ROUTE != "api_first" or not settings.GEMINI_API_KEY) else GEMINI_BATCH
+        for offset in range(0, len(candidates), size):
+            batch = candidates[offset:offset + size]
             urls = {hit.url: key for key, hit, _ in batch}
             considered.update((key, hit.fetched_at) for key, hit, _ in batch)
             try:
-                parsed = gemini.structured(*prompts.search_prompt(criteria, [(hit, topics) for _, hit, topics in batch]),
-                                           budget=gemini_budget)
+                parsed = ai.structured(*prompts.search_prompt(criteria, [(hit, topics) for _, hit, topics in batch]),
+                                       budget=gemini_budget, kind="extract", trip=trip,
+                                       title=f"Разбор найденных страниц: {criteria.city}, {len(batch)} шт.")
                 if not isinstance(parsed, dict) or not isinstance(parsed.get("items"), list):
                     raise gemini.GeminiUnavailable("Формат Gemini не соответствует схеме.")
                 proposed.update({
-                    urls[row["url"]]: row for row in parsed["items"][:GEMINI_BATCH]
+                    urls[row["url"]]: row for row in parsed["items"][:size]
                     if isinstance(row, dict) and isinstance(row.get("url"), str) and row["url"] in urls
                 })
             except gemini.GeminiUnavailable as error:
@@ -564,14 +568,44 @@ def discover(trip, criteria, *, locator=None, mode=PipelineRun.Mode.BALANCED, co
                        })
 
 
+class DescriptionDeferred(Exception):
+    """The description went to the bridge console; the answer arrives later."""
+
+    def __init__(self, request):
+        super().__init__("Описание передано в консоль ИИ.")
+        self.request = request
+
+
 def describe(user, description, form):
-    if not settings.TRIPFORGE_INTELLIGENCE_ENABLED or not settings.GEMINI_API_KEY:
-        raise gemini.GeminiUnavailable("Разбор описания появится после настройки Gemini.")
+    api_ready = ai.api_allowed() and settings.TRIPFORGE_INTELLIGENCE_ENABLED and settings.GEMINI_API_KEY
+    bridge_ready = ai.bridge_ready()
+    if not api_ready and not bridge_ready:
+        raise gemini.GeminiUnavailable("Разбор описания появится после настройки Gemini или консоли ИИ.")
     if not cache.add(f"trip-description:{user.pk}", True, 8):
         raise gemini.GeminiUnavailable("Подождите несколько секунд перед повторным разбором.")
-    parsed = gemini.structured(*prompts.description_prompt(description))
+    parsed = None
+    if api_ready and not (bridge_ready and settings.TRIPFORGE_AI_ROUTE == "bridge_first"):
+        try:
+            parsed = gemini.structured(*prompts.description_prompt(description))
+        except gemini.GeminiUnavailable:
+            if not bridge_ready:
+                raise
+    if parsed is None:
+        from aibridge import gateway, prompting
+
+        system, data, schema = prompts.description_prompt(description)
+        raise DescriptionDeferred(gateway.submit(
+            gateway.Kind.DESCRIBE, prompting.render(system, data, schema), title="Разбор описания поездки",
+            schema=schema, seconds=settings.TRIPFORGE_BRIDGE_DESCRIBE_SECONDS, user=user,
+            context={"description": description},
+        ))
+    return description_fields(parsed, description, form)
+
+
+def description_fields(parsed, description, form):
+    """Keep only the fields the description itself supports, whoever produced the parse."""
     if not isinstance(parsed, dict):
-        raise gemini.GeminiUnavailable("Формат Gemini не соответствует схеме.")
+        raise gemini.GeminiUnavailable("Формат ответа не соответствует схеме.")
     result = {}
     text = description.casefold().replace("ё", "е")
     for field in prompts.TRIP_FIELDS:

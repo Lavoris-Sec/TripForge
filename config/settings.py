@@ -76,6 +76,17 @@ GEMINI_MODEL = os.environ.get('GEMINI_MODEL', '').strip() or 'gemini-3.1-flash-l
 TRIPFORGE_INTELLIGENCE_ENABLED = os.environ.get('TRIPFORGE_INTELLIGENCE_ENABLED') == '1'
 TRIPFORGE_CODEX_REFINEMENT_ENABLED = DEBUG and os.environ.get('TRIPFORGE_CODEX_REFINEMENT_ENABLED') == '1'
 TRIPFORGE_OPERATOR_REFINEMENT_ENABLED = os.environ.get('TRIPFORGE_OPERATOR_REFINEMENT_ENABLED') == '1'
+# AI bridge: a separately launched console takes AI prompts, a person pastes them into any AI chat
+# and returns the JSON answer. The token authenticates the console against the site API.
+TRIPFORGE_BRIDGE_ENABLED = os.environ.get('TRIPFORGE_BRIDGE_ENABLED') == '1'
+TRIPFORGE_BRIDGE_TOKEN = os.environ.get('TRIPFORGE_BRIDGE_TOKEN', '').strip()
+if TRIPFORGE_BRIDGE_ENABLED and len(TRIPFORGE_BRIDGE_TOKEN) < 24:
+    raise ImproperlyConfigured('TRIPFORGE_BRIDGE_TOKEN must contain at least 24 characters when the bridge is enabled.')
+TRIPFORGE_AI_ROUTE = (os.environ.get('TRIPFORGE_AI_ROUTE') or 'api_first').strip()
+if TRIPFORGE_AI_ROUTE not in {'api_first', 'bridge_first', 'api_only', 'bridge_only'}:
+    raise ImproperlyConfigured('TRIPFORGE_AI_ROUTE must be api_first, bridge_first, api_only or bridge_only.')
+TRIPFORGE_BRIDGE_REFINEMENT = TRIPFORGE_BRIDGE_ENABLED and os.environ.get('TRIPFORGE_BRIDGE_REFINEMENT') == '1'
+TRIPFORGE_SITE_URL = os.environ.get('TRIPFORGE_SITE_URL', '').strip().rstrip('/')
 TRIPFORGE_HOUSING_INDEX_DOMAINS = frozenset(
     part.strip().lower() for part in os.environ.get('TRIPFORGE_HOUSING_INDEX_DOMAINS', '').split(',') if part.strip()
 )
@@ -98,6 +109,9 @@ TRIPFORGE_SEARCH_MONTHLY_LIMIT = bounded_setting('TRIPFORGE_SEARCH_MONTHLY_LIMIT
 TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP = bounded_setting('TRIPFORGE_SEARCH_MAX_REQUESTS_PER_TRIP', 10, 10)
 TRIPFORGE_SEARCH_CONTINUATION_CREDITS = bounded_setting('TRIPFORGE_SEARCH_CONTINUATION_CREDITS', 4, 8)
 TRIPFORGE_DADATA_DAILY_LIMIT = bounded_setting('TRIPFORGE_DADATA_DAILY_LIMIT', 1000, 10000)
+TRIPFORGE_BRIDGE_WAIT_SECONDS = bounded_setting('TRIPFORGE_BRIDGE_WAIT_SECONDS', 240, 1800)
+TRIPFORGE_BRIDGE_DESCRIBE_SECONDS = bounded_setting('TRIPFORGE_BRIDGE_DESCRIBE_SECONDS', 900, 3600)
+TRIPFORGE_BRIDGE_TASK_SECONDS = bounded_setting('TRIPFORGE_BRIDGE_TASK_SECONDS', 1800, 86400)
 
 try:
     TRIPFORGE_MAX_LODGINGS = int(os.environ.get('TRIPFORGE_MAX_LODGINGS') or '3')
@@ -125,6 +139,7 @@ INSTALLED_APPS = [
     'collaboration',
     'rest_framework',
     'telegram_bot',
+    'aibridge',
 ]
 
 REST_FRAMEWORK = {

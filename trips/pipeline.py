@@ -56,7 +56,7 @@ def _step(run, name, status, detail, source="TripForge"):
 def _finish(run, status):
     run.status = status
     run.finished_at = timezone.now()
-    if settings.TRIPFORGE_CODEX_REFINEMENT_ENABLED and status in (PipelineRun.Status.COMPLETE, PipelineRun.Status.PARTIAL):
+    if (settings.TRIPFORGE_CODEX_REFINEMENT_ENABLED or settings.TRIPFORGE_BRIDGE_REFINEMENT) and status in (PipelineRun.Status.COMPLETE, PipelineRun.Status.PARTIAL):
         run.refinement_status = PipelineRun.RefinementStatus.QUEUED
     run.operator_pending = bool(
         settings.TRIPFORGE_OPERATOR_REFINEMENT_ENABLED
@@ -367,8 +367,14 @@ def _new_run(trip, user, mode, continuation, *, queued):
     return run, True
 
 
+def bridge_worker_online():
+    from providers.ai import bridge_ready
+
+    return bridge_ready()
+
+
 def request_generation(user, trip_id, **options):
-    if not operator_online():
+    if not operator_online() and not bridge_worker_online():
         return generate(user, trip_id, **options)
     mode = options.get("mode", PipelineRun.Mode.BALANCED)
     if mode not in PipelineRun.Mode.values:

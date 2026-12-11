@@ -1,31 +1,70 @@
 {% extends "base.html" %}
-{% block title %}Привязка Telegram — TripForge{% endblock %}
+{% block title %}Telegram — TripForge{% endblock %}
 {% block content %}
-<section class="panel">
-    <h1>Привязка Telegram</h1>
-    {% if not enabled %}<p>Telegram-бот отключён.</p>{% endif %}
-    {% if start_url %}<p><a class="button" rel="noreferrer" href="{{ start_url }}">Открыть TripForge в Telegram</a></p>{% endif %}
-    {% if link %}
-        <p>Telegram привязан {{ link.linked_at }}.</p>
-        <form method="post" action="{% url 'telegram_bot:unlink' %}">
-            {% csrf_token %}
-            <button type="submit">Отвязать Telegram</button>
-        </form>
-    {% elif enabled %}
+<section class="panel form-panel">
+    <h1>Telegram</h1>
+    {% if not enabled %}
+        <p>Бот на этом сайте выключен.</p>
+    {% elif link %}
+        <p>Привязан с {{ link.linked_at|date:"j E Y" }}. Сюда приходят коды для сброса пароля, уведомления о поездках,
+            а в чате с ботом можно смотреть план, голосовать и записывать расходы.</p>
+        {% if bot_url %}<p><a class="button" rel="noreferrer" target="_blank" href="{{ bot_url }}">Открыть чат с ботом</a></p>{% endif %}
+        <h2>Отвязать Telegram</h2>
+        <p class="quiet">После отвязки восстановить пароль через Telegram будет нельзя.</p>
+        {% if unlink_code_sent %}
+            <form method="post" action="{% url 'telegram_bot:unlink' %}">
+                {% csrf_token %}
+                <div>
+                    <label for="unlink-code">Код из Telegram</label>
+                    <input id="unlink-code" class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="16" required autofocus>
+                </div>
+                <button type="submit" class="danger">Отвязать</button>
+            </form>
+        {% else %}
+            <form method="post" action="{% url 'telegram_bot:unlink_code' %}">
+                {% csrf_token %}
+                <button type="submit" class="secondary">Прислать код для отвязки</button>
+            </form>
+        {% endif %}
+        {% if has_password %}
+        <details class="fallback">
+            <summary>Нет доступа к этому Telegram</summary>
+            <form method="post" action="{% url 'telegram_bot:unlink' %}">
+                {% csrf_token %}
+                <div>
+                    <label for="unlink-password">Текущий пароль TripForge</label>
+                    <input id="unlink-password" type="password" name="password" autocomplete="current-password" required>
+                </div>
+                <button type="submit" class="danger">Отвязать по паролю</button>
+            </form>
+        </details>
+        {% endif %}
+    {% else %}
+        <p>Привяжите Telegram, чтобы восстанавливать пароль кодом и получать уведомления о поездках.</p>
         {% if code %}
-            <p>{% if start_url %}В Telegram нажмите «Запустить». Если кнопка недоступна, скопируйте команду в личный чат.
-                {% else %}Отправьте команду в личном чате с ботом.{% endif %} Код действует 10 минут.</p>
+            <ol class="numbered">
+                <li>{% if start_url %}Нажмите кнопку ниже и в Telegram нажмите «Запустить».{% else %}Откройте чат с ботом TripForge.{% endif %}</li>
+                <li>Если кнопка не сработала, отправьте боту команду из поля. Она действует 10 минут.</li>
+            </ol>
+            {% if start_url %}<p><a class="button" rel="noreferrer" target="_blank" href="{{ start_url }}">Привязать в Telegram</a></p>{% endif %}
             <label for="telegram-link-command">Команда для бота</label>
             <div class="copy-command">
                 <input id="telegram-link-command" type="text" value="/link {{ code }}" readonly spellcheck="false">
-                <button type="button" data-copy-command hidden>Скопировать команду</button>
+                <button type="button" class="secondary" data-copy-command hidden>Скопировать</button>
             </div>
             <p id="telegram-copy-status" role="status"></p>
+            <form method="post" action="{% url 'telegram_bot:code' %}">
+                {% csrf_token %}
+                <button type="submit" class="link-button">Нужен новый код</button>
+            </form>
+        {% else %}
+            <form method="post" action="{% url 'telegram_bot:code' %}">
+                {% csrf_token %}
+                <button type="submit">Привязать Telegram</button>
+            </form>
+            {% if start_url %}<p class="quiet">Сначала нажмите кнопку: сайт выдаст ссылку, которая сама свяжет чат с аккаунтом.
+                Просто <a rel="noreferrer" target="_blank" href="{{ start_url }}">открыть бота</a> тоже можно.</p>{% endif %}
         {% endif %}
-        <form method="post" action="{% url 'telegram_bot:code' %}">
-            {% csrf_token %}
-            <button type="submit">Получить новый код</button>
-        </form>
     {% endif %}
 </section>
 {% endblock %}

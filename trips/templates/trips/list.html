@@ -11,17 +11,20 @@
             <button type="submit" class="link-button">Открыть демопоездку</button>
         </form>
     </div>
-    <ul class="list-grid">
-        {% for membership in memberships %}
-            <li>
-                <a href="{% url 'trips:detail' membership.trip_id %}">{{ membership.trip.title }}</a>
-                <p>{{ membership.trip.origin }} → {{ membership.trip.destination }}</p>
-                <p>{{ membership.trip.start_date }} — {{ membership.trip.end_date }}</p>
-                <p>{{ membership.get_role_display }}{% if membership.trip.is_demo %} · Демоданные{% endif %}</p>
-            </li>
-        {% empty %}
-            <li>У вас пока нет поездок.</li>
-        {% endfor %}
-    </ul>
+    {% if not memberships %}
+        <p class="board-empty">У вас пока нет поездок. Создайте первую или откройте демопоездку, чтобы посмотреть, как всё устроено.</p>
+    {% endif %}
+    {% if upcoming %}
+        <table class="board">
+            <caption>Предстоящие</caption>
+            {% include "trips/board_rows.html" with rows=upcoming %}
+        </table>
+    {% endif %}
+    {% if past %}
+        <table class="board">
+            <caption>Прошедшие</caption>
+            {% include "trips/board_rows.html" with rows=past %}
+        </table>
+    {% endif %}
 </section>
 {% endblock %}

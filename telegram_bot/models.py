@@ -6,8 +6,27 @@ class TelegramLink(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="telegram_link")
     telegram_id = models.PositiveBigIntegerField(unique=True)
     linked_at = models.DateTimeField(auto_now_add=True)
-    password_reset_requested_at = models.DateTimeField(null=True, blank=True)
-    password_reset_pending = models.BooleanField(default=False)
+
+
+class TelegramCode(models.Model):
+    """A short code sent to the linked chat. The code itself is derived from the id and the server secret."""
+
+    class Purpose(models.TextChoices):
+        RESET = "reset", "Сброс пароля"
+        UNLINK = "unlink", "Отвязка Telegram"
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    link = models.ForeignKey(TelegramLink, on_delete=models.CASCADE, related_name="codes")
+    purpose = models.CharField(max_length=16, choices=Purpose.choices)
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    used_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    send_attempted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["link", "purpose", "created_at"])]
 
 
 class TelegramLinkCode(models.Model):

@@ -8,30 +8,12 @@ from django.db import DatabaseError, close_old_connections
 from django.http import Http404
 from django.utils import timezone
 
-from trips.models import OperatorHeartbeat, PipelineRun
+from trips.background import process_next
+from trips.models import OperatorHeartbeat
 from trips.operator_service import ACTIVE, draft_snapshot, pending_requests, response_context, submit_desktop
-from trips.pipeline import RUN_TTL, generate
+
 
 logger = logging.getLogger(__name__)
-
-
-def process_next():
-    now = timezone.now()
-    waiting = PipelineRun.objects.filter(status=PipelineRun.Status.QUEUED)
-    waiting.filter(started_at__lt=now - RUN_TTL).update(
-        status=PipelineRun.Status.FAILED, finished_at=now, operator_pending=False,
-    )
-    run = waiting.select_related("requested_by").order_by("started_at").first()
-    if run is None:
-        return False
-    try:
-        if not run.requested_by or not run.requested_by.is_active:
-            raise Http404
-        generate(run.requested_by, run.trip_id, queued_run_id=run.pk)
-    except Exception as error:
-        logger.warning("Background generation stopped (%s).", type(error).__name__)
-        waiting.filter(pk=run.pk).update(status=PipelineRun.Status.FAILED, finished_at=timezone.now(), operator_pending=False)
-    return True
 
 
 class Command(BaseCommand):

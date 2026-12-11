@@ -258,3 +258,21 @@ document.addEventListener("input", (event) => {
     }
     if (overflow) event.target.reportValidity();
 });
+
+const describeWait = document.querySelector("[data-describe-wait]");
+if (describeWait && describeWait.querySelector("[data-describe-status]")) {
+    const poll = async () => {
+        try {
+            const response = await fetch(describeWait.dataset.describeWait, {headers: {Accept: "application/json"}});
+            const state = await response.json();
+            if (!state.open || state.ready) {
+                window.location.reload();
+                return;
+            }
+        } catch {
+            // A missed check is harmless; the next one follows.
+        }
+        window.setTimeout(poll, 2500);
+    };
+    window.setTimeout(poll, 2500);
+}

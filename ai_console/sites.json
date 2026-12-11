@@ -1,0 +1,35 @@
+{
+  "_comment": "Селекторы страниц чатов для автопилота. Сайты меняют вёрстку: если автопилот не находит поле ввода или ответ, поправьте селектор здесь. send = null значит «нажать Enter».",
+  "gemini": {
+    "label": "Gemini",
+    "url": "https://gemini.google.com/app",
+    "input": "rich-textarea div[contenteditable='true'], div.ql-editor[contenteditable='true']",
+    "send": "button.send-button, button[aria-label*='Send'], button[aria-label*='Отправ']",
+    "response": "model-response message-content",
+    "busy": "button[aria-label*='Stop'], button[aria-label*='Останов']"
+  },
+  "chatgpt": {
+    "label": "ChatGPT",
+    "url": "https://chatgpt.com/",
+    "input": "#prompt-textarea",
+    "send": "button[data-testid='send-button'], #composer-submit-button",
+    "response": "[data-message-author-role='assistant']",
+    "busy": "button[data-testid='stop-button']"
+  },
+  "claude": {
+    "label": "Claude",
+    "url": "https://claude.ai/new",
+    "input": "div.ProseMirror[contenteditable='true']",
+    "send": "button[aria-label*='Send'], button[aria-label*='Отправ']",
+    "response": "div.font-claude-response",
+    "busy": "[data-is-streaming='true']"
+  },
+  "deepseek": {
+    "label": "DeepSeek",
+    "url": "https://chat.deepseek.com/",
+    "input": "textarea",
+    "send": null,
+    "response": "div.ds-markdown",
+    "busy": "div[role='button'] svg rect"
+  }
+}

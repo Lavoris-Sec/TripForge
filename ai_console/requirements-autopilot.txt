@@ -1,0 +1,2 @@
+# Only for the optional autopilot. Manual mode needs nothing beyond Python.
+playwright>=1.49

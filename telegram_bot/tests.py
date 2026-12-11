@@ -15,9 +15,9 @@ from django.utils import timezone
 from collaboration.models import Expense, Notification, Poll, PollOption, Vote
 from trips.models import BudgetMode, MemberStatus, Transport, Trip, TripMember
 
-from . import commands, delivery, linking
-from .bot import configure_menu, make_router, send_password_resets
-from .models import TelegramLink, TelegramLinkCode
+from . import codes, commands, delivery, linking, sender
+from .bot import configure_menu, make_router, send_codes
+from .models import TelegramCode, TelegramLink, TelegramLinkCode
 
 
 @override_settings(SECURE_SSL_REDIRECT=False)
@@ -52,9 +52,37 @@ class TelegramTests(TestCase):
         with self.assertRaises(ValueError):
             linking.consume_code(code, 102)
         self.assertIn(self.trip.title, commands.trips(101))
-        self.assertRedirects(self.client.post(reverse("telegram_bot:unlink")), reverse("telegram_bot:profile"))
+        unlink_url = reverse("telegram_bot:unlink")
+        with patch.object(sender, "_background") as background:
+            # A signed-in browser alone cannot remove the recovery channel.
+            self.client.post(unlink_url)
+            self.assertIn(self.trip.title, commands.trips(101))
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(reverse("telegram_bot:unlink_code"))
+            self.assertEqual(background.call_args.args[0], sender.deliver_code)
+            self.assertContains(self.client.get(profile_url), "Код из Telegram")
+            record = TelegramCode.objects.get(purpose=TelegramCode.Purpose.UNLINK)
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(unlink_url, {"code": codes.code_for(record)})
+            self.assertRedirects(response, profile_url)
+            self.assertIn("Telegram отвязан", background.call_args.args[2])
         with self.assertRaises(ValueError):
             commands.trips(101)
+
+    @override_settings(TELEGRAM_BOT_TOKEN="test-value")
+    def test_unlink_with_password_when_telegram_is_lost(self):
+        self.user.set_password("owner-passphrase-Fjord-71")
+        self.user.save()
+        TelegramLink.objects.create(user=self.user, telegram_id=101)
+        self.client.force_login(self.user)
+        profile = self.client.get(reverse("telegram_bot:profile"))
+        self.assertContains(profile, "Нет доступа к этому Telegram")
+        with patch.object(sender, "_background"):
+            wrong = self.client.post(reverse("telegram_bot:unlink"), {"password": "nope"}, follow=True)
+            self.assertContains(wrong, "Пароль не подошёл")
+            self.client.force_login(self.user)
+            self.client.post(reverse("telegram_bot:unlink"), {"password": "owner-passphrase-Fjord-71"})
+        self.assertFalse(TelegramLink.objects.exists())
 
     def test_expired_code_rejected(self):
         linking.issue_code(self.user)
@@ -104,6 +132,20 @@ class TelegramTests(TestCase):
         with self.assertRaises(Http404):
             commands.vote(101, self.trip.pk, poll.pk, option.pk)
 
+    def test_poll_cards_show_my_vote_and_expense_reply_is_readable(self):
+        TelegramLink.objects.create(user=self.user, telegram_id=101)
+        poll = Poll.objects.create(trip=self.trip, question="Куда вечером?", ends_at=timezone.now() + timedelta(days=1))
+        first = PollOption.objects.create(poll=poll, label="Театр")
+        PollOption.objects.create(poll=poll, label="Кафе")
+        title, cards = commands.poll_cards(101, self.trip.pk)
+        self.assertEqual((title, cards[0]["mine"]), (self.trip.title, None))
+        commands.vote(101, self.trip.pk, poll.pk, first.pk)
+        self.assertEqual(commands.poll_cards(101, self.trip.pk)[1][0]["mine"], first.pk)
+        reply = commands.expense(101, self.trip.pk, "12,5", "food", 900)
+        self.assertEqual(reply, f"Записал 12,50 BYN, «Питание», в поездку «{self.trip.title}». Сумма делится только на вас.")
+        self.assertIsNone(commands.greeting(555))
+        self.assertEqual(commands.greeting(101), "owner")
+
     def test_expense_replay_keeps_one_actual_payment(self):
         TelegramLink.objects.create(user=self.user, telegram_id=101)
         commands.expense(101, self.trip.pk, "3.01", "food", 550)
@@ -112,18 +154,82 @@ class TelegramTests(TestCase):
 
 
 class TelegramRouterTests(SimpleTestCase):
-    async def test_password_reset_delivery_uses_private_chat_and_copy_button(self):
+    async def test_code_delivery_uses_private_chat_and_copy_button(self):
         bot = AsyncMock(spec=Bot)
         with (
-            patch("telegram_bot.bot.password_reset.pending_ids", return_value=[42]),
-            patch("telegram_bot.bot.password_reset.claim_reset", return_value=(101, "test-recovery-code")),
+            patch("telegram_bot.bot.codes.pending_ids", return_value=["a"]),
+            patch("telegram_bot.bot.codes.claim_delivery", return_value=(101, "Код: 123 456", "123456")),
+            patch("telegram_bot.bot.codes.mark_sent") as mark_sent,
         ):
-            await send_password_resets(bot)
+            await send_codes(bot)
         bot.send_message.assert_awaited_once()
         args, kwargs = bot.send_message.call_args
-        self.assertEqual(args[0], 101)
-        self.assertIn("test-recovery-code", args[1])
-        self.assertEqual(kwargs["reply_markup"].inline_keyboard[0][0].copy_text.text, "test-recovery-code")
+        self.assertEqual(args[:2], (101, "Код: 123 456"))
+        self.assertEqual(kwargs["reply_markup"].inline_keyboard[0][0].copy_text.text, "123456")
+        mark_sent.assert_called_once_with("a")
+
+    async def test_unlinked_start_explains_how_to_link_and_shows_keyboard(self):
+        dispatcher = Dispatcher()
+        dispatcher.include_router(make_router())
+        async with Bot("123456:unit-test-only") as bot:
+            with (
+                patch("telegram_bot.bot.commands.greeting", return_value=None),
+                patch.object(Message, "answer", new_callable=AsyncMock) as answer,
+            ):
+                await dispatcher.feed_update(bot, self.update("/start"))
+        self.assertIn("Привязать Telegram", answer.call_args.args[0])
+        self.assertEqual(answer.call_args.kwargs["reply_markup"].keyboard[0][0].text, "Мои поездки")
+
+    @staticmethod
+    def update(text, update_id=1, message_id=1):
+        return Update.model_validate({"update_id": update_id, "message": {
+            "message_id": message_id, "date": 1700000000, "text": text,
+            "chat": {"id": 101, "type": "private"}, "from": {"id": 101, "is_bot": False, "first_name": "Test"},
+        }})
+
+    async def test_expense_is_asked_step_by_step(self):
+        dispatcher = Dispatcher()
+        dispatcher.include_router(make_router())
+        async with Bot("123456:unit-test-only") as bot:
+            with (
+                patch("telegram_bot.bot.commands.trip_choices", return_value=[(42, "Выходные")]),
+                patch("telegram_bot.bot.commands.expense", return_value="Записал.") as expense,
+                patch.object(Message, "answer", new_callable=AsyncMock) as answer,
+                patch.object(CallbackQuery, "answer", new_callable=AsyncMock),
+            ):
+                await dispatcher.feed_update(bot, self.update("Добавить расход"))
+                self.assertIn("Сколько потратили", answer.call_args.args[0])
+                await dispatcher.feed_update(bot, self.update("сорок", 2, 2))
+                self.assertIn("Не понял сумму", answer.call_args.args[0])
+                await dispatcher.feed_update(bot, self.update("42,50", 3, 3))
+                buttons = answer.call_args.kwargs["reply_markup"].inline_keyboard
+                self.assertEqual(buttons[2][0].text, "Питание")
+                callback = {"id": "c", "from": {"id": 101, "is_bot": False, "first_name": "Test"},
+                            "chat_instance": "private", "data": buttons[2][0].callback_data,
+                            "message": {"message_id": 4, "date": 1700000000, "text": "На что потратили?",
+                                        "chat": {"id": 101, "type": "private"}}}
+                await dispatcher.feed_update(bot, Update.model_validate({"update_id": 4, "callback_query": callback}))
+        expense.assert_called_once_with(101, 42, "42,50", "food", 3)
+        self.assertEqual(answer.call_args.args[0], "Записал.")
+
+    async def test_vote_buttons_cast_vote_and_refresh_card(self):
+        dispatcher = Dispatcher()
+        dispatcher.include_router(make_router())
+        user = {"id": 101, "is_bot": False, "first_name": "Test"}
+        callback = {"id": "c", "from": user, "chat_instance": "private", "data": "vote:42:7:3",
+                    "message": {"message_id": 4, "date": 1700000000, "text": "Куда?", "chat": {"id": 101, "type": "private"}}}
+        card = {"id": 7, "question": "Куда?", "ends_at": timezone.now(), "options": [(3, "Театр")], "mine": 3}
+        async with Bot("123456:unit-test-only") as bot:
+            with (
+                patch("telegram_bot.bot.commands.vote", return_value="Голос учтён.") as vote,
+                patch("telegram_bot.bot.commands.poll_cards", return_value=("Выходные", [card])),
+                patch.object(Message, "answer", new_callable=AsyncMock) as answer,
+                patch.object(CallbackQuery, "answer", new_callable=AsyncMock) as acknowledge,
+            ):
+                await dispatcher.feed_update(bot, Update.model_validate({"update_id": 1, "callback_query": callback}))
+        vote.assert_called_once_with(101, 42, 7, 3)
+        acknowledge.assert_awaited_once_with("Голос учтён.", show_alert=False)
+        self.assertEqual(answer.call_args.kwargs["reply_markup"].inline_keyboard[0][0].text, "✓ Театр")
 
     async def test_configure_private_chat_menu(self):
         bot = AsyncMock(spec=Bot)
@@ -199,7 +305,10 @@ class TelegramRouterTests(SimpleTestCase):
             },
         }
         async with Bot("123456:unit-test-only") as bot:
-            with patch.object(Message, "answer", new_callable=AsyncMock) as answer:
+            with (
+                patch.object(Message, "answer", new_callable=AsyncMock) as answer,
+                patch("telegram_bot.bot.commands.greeting", return_value=None),
+            ):
                 await dispatcher.feed_update(bot, Update.model_validate(values))
                 answer.assert_not_called()
                 values["message"]["chat"] = {"id": 101, "type": "private"}

@@ -4,7 +4,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
 from django.db.models import Prefetch
 from django.http import JsonResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -38,6 +38,15 @@ class TripListView(LoginRequiredMixin, ListView):
     def get_queryset(self):
         return services.memberships_for(self.request.user).select_related("trip").order_by("-trip__start_date", "-trip_id")
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        today = timezone.localdate()
+        memberships = list(context["memberships"])
+        context["upcoming"] = sorted((item for item in memberships if item.trip.end_date >= today),
+                                     key=lambda item: (item.trip.start_date, item.trip_id))
+        context["past"] = [item for item in memberships if item.trip.end_date < today]
+        return context
+
 
 class TripCreateView(LoginRequiredMixin, FormView):
     template_name = "trips/form.html"
@@ -67,6 +76,8 @@ class TripDescriptionView(LoginRequiredMixin, FormView):
     def form_valid(self, form):
         try:
             initial = intelligence.describe(self.request.user, form.cleaned_data["description"], TripForm())
+        except intelligence.DescriptionDeferred as deferred:
+            return redirect("trips:describe_wait", request_id=deferred.request.pk)
         except GeminiUnavailable:
             form.add_error(None, "Разбор описания временно недоступен. Заполните обычную форму поездки.")
             return self.form_invalid(form)
@@ -74,6 +85,35 @@ class TripDescriptionView(LoginRequiredMixin, FormView):
             "form": TripForm(initial={"max_distance_m": None, **initial}), "from_description": True,
             "mode_form": HousingModeForm(),
         })
+
+
+@never_cache
+@login_required
+@require_safe
+def describe_wait(request, request_id):
+    from aibridge.models import AIRequest
+
+    ai_request = get_object_or_404(AIRequest, pk=request_id, requested_by=request.user, kind=AIRequest.Kind.DESCRIBE)
+    answered = ai_request.status in (AIRequest.Status.ANSWERED, AIRequest.Status.DONE)
+    if request.GET.get("format") == "json":
+        return JsonResponse({"status": ai_request.status, "ready": answered,
+                             "open": ai_request.status in AIRequest.OPEN})
+    description = ai_request.context.get("description", "")
+    if answered:
+        AIRequest.objects.filter(pk=ai_request.pk, status=AIRequest.Status.ANSWERED).update(status=AIRequest.Status.DONE)
+        try:
+            initial = intelligence.description_fields(ai_request.answer, description, TripForm())
+        except GeminiUnavailable:
+            initial = None
+        if initial is not None:
+            return render(request, "trips/form.html", {
+                "form": TripForm(initial={"max_distance_m": None, **initial}), "from_description": True,
+                "mode_form": HousingModeForm(),
+            })
+    return render(request, "trips/describe_wait.html", {
+        "ai_request": ai_request, "waiting": ai_request.status in AIRequest.OPEN,
+        "retry_form": TripDescriptionForm(initial={"description": description}),
+    })
 
 
 class OrganizerTripMixin:

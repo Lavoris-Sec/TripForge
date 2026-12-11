@@ -1,0 +1,16 @@
+<thead>
+    <tr><th scope="col">Даты</th><th scope="col">Маршрут</th><th scope="col">Группа</th><th scope="col">Роль</th></tr>
+</thead>
+<tbody>
+    {% for membership in rows %}
+        {% with trip=membership.trip %}
+        <tr>
+            <td><time datetime="{{ trip.start_date|date:'Y-m-d' }}">{{ trip.start_date|date:"d.m" }}</time>–<time datetime="{{ trip.end_date|date:'Y-m-d' }}">{{ trip.end_date|date:"d.m.Y" }}</time></td>
+            <td class="board-route"><a href="{% url 'trips:detail' membership.trip_id %}">{{ trip.title }}</a><br>
+                <span class="quiet">{{ trip.origin }} → {{ trip.destination }}</span></td>
+            <td>{{ trip.planned_guests }} чел.</td>
+            <td>{{ membership.get_role_display }}{% if trip.is_demo %}, демо{% endif %}</td>
+        </tr>
+        {% endwith %}
+    {% endfor %}
+</tbody>

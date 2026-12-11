@@ -4,12 +4,18 @@
 {% block content %}
 <header class="panel trip-summary">
     <h1>{{ trip.title }}</h1>
-    <p class="trip-endpoints">
-        <span><strong>{{ origin_endpoint.0|default:"Город отправления не указан" }}</strong>{% if origin_endpoint.1 %}<small>{{ origin_endpoint.1 }}</small>{% endif %}</span>
-        <span aria-hidden="true">→</span>
-        <span><strong>{{ destination_endpoint.0|default:"Город назначения не указан" }}</strong>{% if destination_endpoint.1 %}<small>{{ destination_endpoint.1 }}</small>{% endif %}</span>
+    <p class="ticket-route">
+        <span>{{ origin_endpoint.0|default:"Город отправления не указан" }}{% if origin_endpoint.1 %}<small>{{ origin_endpoint.1 }}</small>{% endif %}</span>
+        <span class="ticket-arrow" aria-label="до">→</span>
+        <span>{{ destination_endpoint.0|default:"Город назначения не указан" }}{% if destination_endpoint.1 %}<small>{{ destination_endpoint.1 }}</small>{% endif %}</span>
     </p>
-    <p>{{ trip.start_date }} — {{ trip.end_date }} · {{ trip.planned_guests }} чел. · бюджет группы {{ trip.total_budget }} BYN</p>
+    <dl class="ticket">
+        <div><dt>Даты</dt><dd><time datetime="{{ trip.start_date|date:'Y-m-d' }}">{{ trip.start_date }}</time> — <time datetime="{{ trip.end_date|date:'Y-m-d' }}">{{ trip.end_date }}</time></dd></div>
+        <div><dt>Группа</dt><dd>{{ trip.planned_guests }} чел.</dd></div>
+        <div><dt>Бюджет группы</dt><dd>{{ trip.total_budget }} BYN</dd></div>
+        {% if trip.housing_budget %}<div><dt>На жильё</dt><dd>{{ trip.housing_budget }} BYN</dd></div>{% endif %}
+        <div><dt>Транспорт</dt><dd>{{ trip.get_transport_display }}</dd></div>
+    </dl>
     {% if trip.is_demo %}<p>Демонстрационная поездка</p>{% endif %}
     {% if organizer and not trip.is_demo %}
         <form class="trip-search" method="post" action="{% url 'trips:generate' trip.pk %}" data-pending

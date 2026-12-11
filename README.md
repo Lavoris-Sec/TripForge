@@ -11,3 +11,5 @@
 - [Модели данных](docs/DATABASE.md), [алгоритмы](docs/ALGORITHMS.md) и [API](docs/API.md)
 - [Безопасность](docs/SECURITY.md), [проверки](docs/TESTING.md) и [материалы для защиты](docs/DEFENSE.md)
 - [Источники Search Lab и статусы интеграций](docs/SOURCES.md)
+- [Консоль ИИ: любой чат ИИ вместо API, автопилот](docs/AI_CONSOLE.md)
+- [Дизайн: принципы, токены, что изменено](docs/DESIGN.md)

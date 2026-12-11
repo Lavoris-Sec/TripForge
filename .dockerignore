@@ -24,3 +24,5 @@ local
 tmp
 build
 dist
+ai_console/console.env
+ai_console/.autopilot-profile

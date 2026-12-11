@@ -1,12 +1,8 @@
 #!/bin/sh
 set -e
 
-# Применяем миграции к PostgreSQL (Neon) и собираем статику
+# Подготовка Django перед запуском веб-процесса.
 python manage.py migrate --noinput
 python manage.py collectstatic --noinput
 
-# Запускаем веб-сервер Django в фоновом режиме
-gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 &
-
-# Запускаем вашего Telegram-бота в основном процессе
-exec python manage.py run_tripforge_bot
+exec gunicorn config.wsgi:application --bind "0.0.0.0:${PORT:-8000}" --workers "${WEB_CONCURRENCY:-2}" --timeout 150
